@@ -127,6 +127,7 @@ extern const FFFilter ff_af_asettb;
 extern const FFFilter ff_af_asf2sf;
 extern const FFFilter ff_af_ashowinfo;
 extern const FFFilter ff_af_asidedata;
+extern const FFFilter ff_af_asincsrc;
 extern const FFFilter ff_af_asisdr;
 extern const FFFilter ff_af_asoftclip;
 extern const FFFilter ff_af_aspace;
