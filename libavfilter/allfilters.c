@@ -23,6 +23,7 @@
 #include "filters.h"
 
 extern const FFFilter ff_af_aap;
+extern const FFFilter ff_af_aaasrc;
 extern const FFFilter ff_af_aasrc;
 extern const FFFilter ff_af_aawiener;
 extern const FFFilter ff_af_abench;

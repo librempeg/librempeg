@@ -37,6 +37,7 @@ OBJS-$(CONFIG_SCENE_SAD)                     += scene_sad.o
 
 # audio filters
 OBJS-$(CONFIG_AAP_FILTER)                    += af_aap.o
+OBJS-$(CONFIG_AAASRC_FILTER)                 += af_aaasrc.o
 OBJS-$(CONFIG_AASRC_FILTER)                  += af_aasrc.o
 OBJS-$(CONFIG_AAWIENER_FILTER)               += af_aawiener.o
 OBJS-$(CONFIG_ABENCH_FILTER)                 += f_bench.o
