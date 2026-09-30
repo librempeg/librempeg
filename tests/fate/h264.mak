@@ -197,6 +197,7 @@ FATE_H264  := $(FATE_H264:%=fate-h264-conformance-%)                    \
               fate-h264-data-partitioning-ab                            \
               fate-h264-data-partitioning-cip                           \
               fate-h264-data-partitioning-cip-strict                    \
+              fate-h264-frame-num-gap-wrap                              \
               fate-h264-intra-refresh-recovery                          \
               fate-h264-lossless                                        \
               fate-h264-3386                                            \
