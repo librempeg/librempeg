@@ -1703,7 +1703,6 @@ static int open_input(HLSContext *c, struct playlist *pls, struct segment *seg,
 
 cleanup:
     av_dict_free(&opts);
-    pls->cur_seg_offset = 0;
     return ret;
 }
 
@@ -1746,6 +1745,7 @@ static int update_init_section(struct playlist *pls, struct segment *seg)
 
     av_fast_malloc(&pls->init_sec_buf, &pls->init_sec_buf_size, sec_size);
 
+    pls->cur_seg_offset = 0;
     ret = read_from_url(pls, seg->init_section, pls->init_sec_buf,
                         pls->init_sec_buf_size);
     ff_format_io_close(pls->parent, &pls->input);
@@ -1924,7 +1924,6 @@ restart:
         if (c->http_multiple == 1 && v->input_next_requested) {
             FFSWAP(AVIOContext *, v->input, v->input_next);
             FFSWAP(int64_t, v->input_end, v->input_next_end);
-            v->cur_seg_offset = 0;
             v->input_next_requested = 0;
             ret = 0;
         } else {
@@ -1950,6 +1949,7 @@ restart:
         segment_retries = 0;
         just_opened = 1;
         v->input_read_done = 0;
+        v->cur_seg_offset = 0;
         if (v->first_read_seq_no < 0)
             v->first_read_seq_no = v->cur_seq_no;
     }
@@ -2046,6 +2046,7 @@ static int read_data_subtitle_segment(void *opaque, uint8_t *buf, int buf_size)
                    v->index);
             return ret;
         }
+        v->cur_seg_offset = 0;
         if (v->first_read_seq_no < 0)
             v->first_read_seq_no = v->cur_seq_no;
     }
