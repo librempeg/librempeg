@@ -526,6 +526,23 @@ static void mux_id3(void)
     av_write_frame(ctx, pkt);
 }
 
+static void mux_raw(int stream_index, int64_t dts, int64_t pkt_duration)
+{
+    uint8_t pktdata[8] = { 0 };
+    av_packet_unref(pkt);
+
+    pkt->dts = pkt->pts = dts;
+    pkt->stream_index = stream_index;
+    pkt->duration = pkt_duration;
+    pkt->flags |= AV_PKT_FLAG_KEY;
+
+    AV_WB32(pktdata + 4, pkt->pts);
+    pkt->data = pktdata;
+    pkt->size = 8;
+
+    av_interleaved_write_frame(ctx, pkt);
+}
+
 static void mux_gops(int n)
 {
     mux_frames(gop_size * n, 0);

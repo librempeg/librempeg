@@ -7472,6 +7472,10 @@ static int mov_flush_fragment_internal(AVFormatContext *s, int force,
                     dts += track->dts_shift;
                 if (track->start_dts != AV_NOPTS_VALUE && mov_has_audio_blocks(track))
                     pts = dts = mov_audio_blocks_end(track);
+                /* check_pkt() may have moved the written samples past this
+                 * packet; it cannot end the track before them. */
+                if (track->entry && dts < track->cluster[track->entry - 1].dts)
+                    continue;
                 track->track_duration = dts - track->start_dts;
                 if (pts != AV_NOPTS_VALUE)
                     track->end_pts = pts;
