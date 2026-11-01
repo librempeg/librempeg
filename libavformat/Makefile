@@ -270,6 +270,7 @@ OBJS-$(CONFIG_DRA_DEMUXER)               += dradec.o rawdec.o
 OBJS-$(CONFIG_DSDPG_DEMUXER)             += dsdpg.o
 OBJS-$(CONFIG_DSICIN_DEMUXER)            += dsicin.o
 OBJS-$(CONFIG_DSI_DEMUXER)               += dsidec.o
+OBJS-$(CONFIG_DS2_DEMUXER)               += ds2.o
 OBJS-$(CONFIG_DSS_DEMUXER)               += dss.o
 OBJS-$(CONFIG_DTSHD_DEMUXER)             += dtshddec.o
 OBJS-$(CONFIG_DTS_DEMUXER)               += dtsdec.o rawdec.o
