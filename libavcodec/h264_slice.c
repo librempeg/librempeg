@@ -479,7 +479,7 @@ int ff_h264_update_thread_context_for_user(AVCodecContext *dst,
     return 0;
 }
 
-static int h264_frame_start(H264Context *h)
+static int h264_frame_start(H264Context *h, const H264Picture *prev)
 {
     H264Picture *pic;
     int i, ret;
@@ -535,17 +535,20 @@ static int h264_frame_start(H264Context *h)
         pic->needs_fg = 0;
     }
 
-    if ((ret = alloc_picture(h, pic)) < 0)
+    if ((ret = alloc_picture(h, pic, prev)) < 0)
         return ret;
 
-    h->cur_pic_ptr = pic;
     ff_h264_unref_picture(&h->cur_pic);
     if (CONFIG_ERROR_RESILIENCE) {
         ff_h264_set_erpic(&h->er.cur_pic, NULL);
     }
 
-    if ((ret = ff_h264_ref_picture(&h->cur_pic, h->cur_pic_ptr)) < 0)
+    if ((ret = ff_h264_ref_picture(&h->cur_pic, pic)) < 0) {
+        ff_h264_unref_picture(pic);
         return ret;
+    }
+
+    h->cur_pic_ptr = pic;
 
     for (i = 0; i < h->nb_slice_ctx; i++) {
         h->slice_ctx[i].linesize   = h->cur_pic_ptr->f->linesize[0];
@@ -1574,7 +1577,24 @@ static int h264_field_start(H264Context *h, const H264SliceContext *sl,
         if (!sps->gaps_in_frame_num_allowed_flag)
             for(i=0; i<FF_ARRAY_ELEMS(h->last_pocs); i++)
                 h->last_pocs[i] = INT_MIN;
-        ret = h264_frame_start(h);
+        if (prev) {
+            /* VideoToolbox's alloc_frame() sets frame->width/height to
+             * cropped display dimensions rather than coded dimensions. */
+            const int expected_width  = h->avctx->pix_fmt == AV_PIX_FMT_VIDEOTOOLBOX ?
+                                        h->avctx->width  : h->width;
+            const int expected_height = h->avctx->pix_fmt == AV_PIX_FMT_VIDEOTOOLBOX ?
+                                        h->avctx->height : h->height;
+            if (prev->f->width  != expected_width  ||
+                prev->f->height != expected_height ||
+                prev->f->format != h->avctx->pix_fmt) {
+                prev = NULL;
+            } else {
+                ff_thread_await_progress(&prev->tf, INT_MAX, 0);
+                if (prev->field_picture)
+                    ff_thread_await_progress(&prev->tf, INT_MAX, 1);
+            }
+        }
+        ret = h264_frame_start(h, prev);
         if (ret < 0) {
             h->first_field = 0;
             return ret;
@@ -1585,7 +1605,8 @@ static int h264_field_start(H264Context *h, const H264SliceContext *sl,
         h->cur_pic_ptr->frame_num = h->poc.prev_frame_num;
         h->cur_pic_ptr->invalid_gap = !sps->gaps_in_frame_num_allowed_flag;
         ff_thread_report_progress(&h->cur_pic_ptr->tf, INT_MAX, 0);
-        ff_thread_report_progress(&h->cur_pic_ptr->tf, INT_MAX, 1);
+        if (!prev || h->cur_pic_ptr->field_picture)
+            ff_thread_report_progress(&h->cur_pic_ptr->tf, INT_MAX, 1);
 
         h->explicit_ref_marking = 0;
         ret = ff_h264_execute_ref_pic_marking(h);
@@ -1686,7 +1707,7 @@ static int h264_field_start(H264Context *h, const H264SliceContext *sl,
     }
 
     if (!FIELD_PICTURE(h) || h->first_field) {
-        if (h264_frame_start(h) < 0) {
+        if (h264_frame_start(h, NULL) < 0) {
             h->first_field = 0;
             return AVERROR_INVALIDDATA;
         }
