@@ -734,8 +734,11 @@ fate-mov-mdta-location: CMD = transcode lavfi color=s=2x2:r=1:d=1 mov "-c:v mpeg
     "-c copy" "-show_entries format_tags"
 
 # The QuickTime location and capture date are written as loci and date in mp4.
+# The author, sort tags and purchase date are written to ilst.
 FATE_MOV_FFMPEG_FFPROBE-$(call REMUX, MP4 MOV, MPEG4_ENCODER LAVFI_INDEV COLOR_FILTER WRAPPED_AVFRAME_DECODER) += fate-mov-qt-metadata-mp4
 fate-mov-qt-metadata-mp4: CMD = transcode lavfi color=s=2x2:r=1:d=1 mp4 "-c:v mpeg4 -threads 1 \
+     -metadata author=Writer -metadata sort_name=Name -metadata sort_artist=Artist -metadata sort_album_artist=Album_Artist \
+     -metadata sort_album=Album -metadata sort_composer=Composer -metadata sort_show=Show -metadata purchase_date=2010-04-28 \
      -metadata com.apple.quicktime.creationdate=2026-11-13T15:24:50-0800 \
      -metadata com.apple.quicktime.location.ISO6709=+51.3889+006.8611/" \
     "-c copy" "-show_entries format_tags"

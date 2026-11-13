@@ -5249,6 +5249,13 @@ static int mov_write_ilst_tag(AVIOContext *pb, MOVMuxContext *mov,
     mov_write_string_metadata(s, pb, "tven",    "episode_id",1);
     mov_write_string_metadata(s, pb, "tvnn",    "network"  , 1);
     mov_write_string_metadata(s, pb, "keyw",    "keywords"  , 1);
+    mov_write_string_metadata(s, pb, "sonm",    "sort_name" , 1);
+    mov_write_string_metadata(s, pb, "soar",    "sort_artist", 1);
+    mov_write_string_metadata(s, pb, "soaa",    "sort_album_artist", 1);
+    mov_write_string_metadata(s, pb, "soal",    "sort_album", 1);
+    mov_write_string_metadata(s, pb, "soco",    "sort_composer", 1);
+    mov_write_string_metadata(s, pb, "sosn",    "sort_show" , 1);
+    mov_write_string_metadata(s, pb, "purd",    "purchase_date", 1);
     mov_write_int8_metadata  (s, pb, "tves",    "episode_sort",4);
     mov_write_int8_metadata  (s, pb, "tvsn",    "season_number",4);
     mov_write_int8_metadata  (s, pb, "stik",    "media_type",1);

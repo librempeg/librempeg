@@ -1,5 +1,5 @@
-88f7dc6d5617638191a00bab54bcab30 *tests/data/fate/mov-qt-metadata-mp4.mp4
-907 tests/data/fate/mov-qt-metadata-mp4.mp4
+d13ec54bd8a28b27288fccd0fa5f806f *tests/data/fate/mov-qt-metadata-mp4.mp4
+1154 tests/data/fate/mov-qt-metadata-mp4.mp4
 #extradata 0:       30, 0x434804d7
 #tb 0: 1/16384
 #media_type 0: video
@@ -11,6 +11,14 @@
 TAG:major_brand=isom
 TAG:minor_version=512
 TAG:compatible_brands=isomiso2mp41
+TAG:author=Writer
+TAG:sort_name=Name
+TAG:sort_artist=Artist
+TAG:sort_album_artist=Album_Artist
+TAG:sort_album=Album
+TAG:sort_composer=Composer
+TAG:sort_show=Show
+TAG:purchase_date=2010-04-28
 TAG:location=+51.3889+006.8611+000.000/
 TAG:com.apple.quicktime.creationdate=2026-11-13T15:24:50-0800
 [/FORMAT]
