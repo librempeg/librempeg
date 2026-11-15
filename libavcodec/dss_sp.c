@@ -828,8 +828,14 @@ static int dss_sp_decode_frame(AVCodecContext *avctx, AVFrame *frame,
 
     dss_sp_decode_one_frame(p, out, buf);
 
-    *got_frame_ptr = 1;
+    /* A non-finite synthesis value also makes the de-emphasis state
+     * non-finite. Discard the frame and let later packets recover. */
+    if (!isfinite(p->deemph)) {
+        dss_sp_reset(avctx);
+        return AVERROR_INVALIDDATA;
+    }
 
+    *got_frame_ptr = 1;
     return DSS_SP_FRAME_SIZE;
 }
 
