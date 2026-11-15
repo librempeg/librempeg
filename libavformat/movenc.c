@@ -1639,7 +1639,8 @@ static int mov_write_audio_tag(AVFormatContext *s, AVIOContext *pb, MOVMuxContex
         if (ret < 0)
             return ret;
         ret = mov_write_pcmc_tag(s, pb, track);
-    } else if (track->extradata_size[track->last_stsd_index] > 0)
+    } else if (track->extradata_size[track->last_stsd_index] > 0 &&
+               (track->mode != MODE_MP4 || track->par->codec_id != AV_CODEC_ID_MP3))
         ret = mov_write_glbl_tag(pb, track);
 
     if (ret < 0)
@@ -9269,6 +9270,11 @@ static int mov_init(AVFormatContext *s)
         if (track->language < 0)
             track->language = 32767;  // Unspecified Macintosh language code
         track->mode = mov->mode;
+        if (track->mode == MODE_MP4 &&
+            s->strict_std_compliance >= FF_COMPLIANCE_STRICT &&
+            st->codecpar->codec_id == AV_CODEC_ID_MP3 &&
+            ff_toupper4(st->codecpar->codec_tag) == MKTAG('.', 'M', 'P', '3'))
+            st->codecpar->codec_tag = MKTAG('m', 'p', '4', 'a');
         if (!track->tag)
             track->tag  = mov_find_codec_tag(s, track);
         if (!track->tag) {
@@ -10083,7 +10089,10 @@ static const AVCodecTag codec_3gp_tags[] = {
 static const AVCodecTag *const codec_3gp_tags_list[] = { codec_3gp_tags, NULL };
 #endif
 
+#define MP4_ONLY_TAG_COUNT 1
 static const AVCodecTag codec_mp4_tags[] = {
+    /* PSP and ISMV skip this MP4-only entry. */
+    { AV_CODEC_ID_MP3,             MKTAG('.', 'm', 'p', '3') },
     { AV_CODEC_ID_MPEG4,           MKTAG('m', 'p', '4', 'v') },
     { AV_CODEC_ID_H264,            MKTAG('a', 'v', 'c', '1') },
     { AV_CODEC_ID_H264,            MKTAG('a', 'v', 'c', '3') },
@@ -10148,9 +10157,6 @@ static const AVCodecTag codec_mp4_tags[] = {
 
     { AV_CODEC_ID_NONE,               0 },
 };
-#if CONFIG_MP4_MUXER || CONFIG_PSP_MUXER
-static const AVCodecTag *const mp4_codec_tags_list[] = { codec_mp4_tags, NULL };
-#endif
 
 static const AVCodecTag codec_ism_tags[] = {
     { AV_CODEC_ID_WMAPRO      , MKTAG('w', 'm', 'a', ' ') },
@@ -10257,7 +10263,7 @@ const FFOutputFormat ff_mp4_muxer = {
     .write_trailer     = mov_write_trailer,
     .deinit            = mov_free,
     .p.flags           = AVFMT_GLOBALHEADER | AVFMT_TS_NEGATIVE | AVFMT_VARIABLE_FPS,
-    .p.codec_tag       = mp4_codec_tags_list,
+    .p.codec_tag       = (const AVCodecTag* const []){ codec_mp4_tags, NULL },
     .check_bitstream   = mov_check_bitstream,
     .p.priv_class      = &mov_isobmff_muxer_class,
     .flags_internal    = FF_OFMT_FLAG_ALLOW_FLUSH,
@@ -10278,7 +10284,8 @@ const FFOutputFormat ff_psp_muxer = {
     .write_trailer     = mov_write_trailer,
     .deinit            = mov_free,
     .p.flags           = AVFMT_GLOBALHEADER | AVFMT_TS_NEGATIVE,
-    .p.codec_tag       = mp4_codec_tags_list,
+    .p.codec_tag       = (const AVCodecTag* const []){
+        codec_mp4_tags + MP4_ONLY_TAG_COUNT, NULL },
     .check_bitstream   = mov_check_bitstream,
     .p.priv_class      = &mov_isobmff_muxer_class,
     .flags_internal    = FF_OFMT_FLAG_ALLOW_FLUSH,
@@ -10341,7 +10348,7 @@ const FFOutputFormat ff_ismv_muxer = {
     .deinit            = mov_free,
     .p.flags           = AVFMT_GLOBALHEADER | AVFMT_TS_NEGATIVE,
     .p.codec_tag       = (const AVCodecTag* const []){
-        codec_mp4_tags, codec_ism_tags, 0 },
+        codec_mp4_tags + MP4_ONLY_TAG_COUNT, codec_ism_tags, NULL },
     .check_bitstream   = mov_check_bitstream,
     .p.priv_class      = &mov_isobmff_muxer_class,
     .flags_internal    = FF_OFMT_FLAG_ALLOW_FLUSH,
