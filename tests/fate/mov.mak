@@ -715,6 +715,12 @@ fate-mov-3gp-udta-metadata: CMD = transcode lavfi "color=s=32x32:r=1:d=1" 3gp \
      -metadata copyright-eng=Copyright" \
     "-c copy" "-show_entries format_tags:stream_tags=language,title,title-fre"
 
+# The author must not replace the artist.
+FATE_MOV_FFMPEG_FFPROBE-$(call REMUX, MOV, MPEG4_ENCODER LAVFI_INDEV COLOR_FILTER WRAPPED_AVFRAME_DECODER) += fate-mov-qt-metadata
+fate-mov-qt-metadata: CMD = transcode lavfi color=s=2x2:r=1:d=1 mov "-c:v mpeg4 -threads 1 \
+     -metadata artist=Performer -metadata author=Writer" \
+    "-c copy" "-show_entries format_tags"
+
 # yuv2 defaults to full range BT.601; a colr matrix or a decoder option still takes precedence.
 MOV_YUV2_FILTERS = COLOR FORMAT SCALE
 FATE_MOV_FFMPEG_FFPROBE-$(call FILTERDEMDECENCMUX, $(MOV_YUV2_FILTERS), MOV, RAWVIDEO, RAWVIDEO, MOV) \

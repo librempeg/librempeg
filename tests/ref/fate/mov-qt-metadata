@@ -1,0 +1,16 @@
+2bdb1ece799ca18c3ba5815d1c37016e *tests/data/fate/mov-qt-metadata.mov
+842 tests/data/fate/mov-qt-metadata.mov
+#extradata 0:       30, 0x434804d7
+#tb 0: 1/16384
+#media_type 0: video
+#codec_id 0: mpeg4
+#dimensions 0: 2x2
+#sar 0: 1/1
+0,          0,          0,    16384,       17, 0x13820331
+[FORMAT]
+TAG:major_brand=qt  
+TAG:minor_version=512
+TAG:compatible_brands=qt  
+TAG:artist=Performer
+TAG:author=Writer
+[/FORMAT]
