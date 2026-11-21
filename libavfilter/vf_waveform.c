@@ -2795,7 +2795,7 @@ static void graticule_row(WaveformContext *s, AVFrame *out)
 
         k++;
         C = s->rgb ? 0 : c;
-        for (p = 0; p < s->ncomp; p++) {
+        for (p = 0; p < FFMIN(s->ncomp, s->dcomp); p++) {
             const int v = s->grat_yuva_color[p];
             for (l = 0; l < s->nb_glines; l++) {
                 const uint16_t pos = s->glines[l].line[C].pos;
@@ -2838,7 +2838,7 @@ static void graticule16_row(WaveformContext *s, AVFrame *out)
 
         k++;
         C = s->rgb ? 0 : c;
-        for (p = 0; p < s->ncomp; p++) {
+        for (p = 0; p < FFMIN(s->ncomp, s->dcomp); p++) {
             const int v = s->grat_yuva_color[p] * mult;
             for (l = 0; l < s->nb_glines ; l++) {
                 const uint16_t pos = s->glines[l].line[C].pos;
@@ -2880,7 +2880,7 @@ static void graticule_column(WaveformContext *s, AVFrame *out)
 
         k++;
         C = s->rgb ? 0 : c;
-        for (p = 0; p < s->ncomp; p++) {
+        for (p = 0; p < FFMIN(s->ncomp, s->dcomp); p++) {
             const int v = s->grat_yuva_color[p];
             for (l = 0; l < s->nb_glines ; l++) {
                 const uint16_t pos = s->glines[l].line[C].pos;
@@ -2922,7 +2922,7 @@ static void graticule16_column(WaveformContext *s, AVFrame *out)
 
         k++;
         C = s->rgb ? 0 : c;
-        for (p = 0; p < s->ncomp; p++) {
+        for (p = 0; p < FFMIN(s->ncomp, s->dcomp); p++) {
             const int v = s->grat_yuva_color[p] * mult;
             for (l = 0; l < s->nb_glines ; l++) {
                 const uint16_t pos = s->glines[l].line[C].pos;
@@ -3221,6 +3221,18 @@ static int config_output(AVFilterLink *outlink)
     WaveformContext *s = ctx->priv;
     int comp = 0, i, j = 0, k, p, size;
 
+    s->odesc = av_pix_fmt_desc_get(outlink->format);
+    s->dcomp = s->odesc->nb_components;
+
+    for (i = 0; i < s->ncomp; i++) {
+        const int plane = s->filter == LOWPASS && !s->rgb && s->display != OVERLAY ? 0 : s->desc->comp[i].plane;
+        const int nb_planes = s->filter == LOWPASS || s->filter == CHROMA ? 1 : s->filter == FLAT ? 2 : 3;
+
+        for (k = 0; k < nb_planes; k++)
+            if ((plane + k) % s->ncomp >= s->dcomp)
+                s->pcomp &= ~(1 << i);
+    }
+
     for (i = 0; i < s->ncomp; i++) {
         if ((1 << i) & s->pcomp)
             comp++;
@@ -3228,9 +3240,6 @@ static int config_output(AVFilterLink *outlink)
     s->acomp = comp;
     if (s->acomp == 0)
         return AVERROR(EINVAL);
-
-    s->odesc = av_pix_fmt_desc_get(outlink->format);
-    s->dcomp = s->odesc->nb_components;
 
     av_freep(&s->peak);
 
