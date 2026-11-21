@@ -569,13 +569,14 @@ fate-mov-mp4-loci-no-altitude: CMD = transcode wav ./tests/data/asynth-44100-2.w
 # The 3GPP TS 26.244 user data boxes have to be read back with their languages.
 FATE_MOV_FFMPEG_FFPROBE-$(call TRANSCODE, MPEG4, TGP MOV, LAVFI_INDEV COLOR_FILTER WRAPPED_AVFRAME_DECODER) += fate-mov-3gp-udta-metadata
 fate-mov-3gp-udta-metadata: CMD = transcode lavfi "color=s=32x32:r=1:d=1" 3gp \
-    "-c:v mpeg4 -metadata title=Title -metadata artist=Artist -metadata author=Author \
+    "-c:v mpeg4 -metadata:s:v language=fil-PH -metadata:s:v title=Video -metadata:s:v title-fre=Video \
+     -metadata title=Title -metadata artist=Artist -metadata author=Author \
      -metadata genre=Genre -metadata comment=Comment -metadata album=Album -metadata track=7 \
      -metadata copyright=Copyright -metadata date=2024 \
      -metadata title-eng=Title -metadata artist-eng=Artist -metadata author-eng=Author \
-     -metadata genre-eng=Genre -metadata comment-eng=Comment -metadata album-eng=Album \
+     -metadata genre-fre=Genre -metadata comment-eng=Comment -metadata album-eng=Album \
      -metadata copyright-eng=Copyright" \
-    "-c copy" "-show_entries format_tags"
+    "-c copy" "-show_entries format_tags:stream_tags=language,title,title-fre"
 
 # yuv2 defaults to full range BT.601; a colr matrix or a decoder option still takes precedence.
 MOV_YUV2_FILTERS = COLOR FORMAT SCALE
