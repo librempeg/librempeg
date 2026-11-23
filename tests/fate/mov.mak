@@ -515,6 +515,15 @@ fate-mov-aac-head-skip-duration: CMD = transcode mov $(TARGET_SAMPLES)/audiomatc
     "-map 0:a:0 -c copy -bsf:a trim=start=128,setts=ts=TS-128:duration=404 -frames:a 1 -movie_timescale 44100 -avoid_negative_ts disabled" \
     "-c copy" "-show_entries packet=pts,duration:stream=duration_ts -of compact" "" "" "-ignore_editlist 1"
 
+# Preserve the complete wave payload, including its terminator.
+FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, MOV, QDM2_DECODER) += fate-mov-qdm2-remux
+fate-mov-qdm2-remux: CMD = transcode mov $(TARGET_SAMPLES)/qt-surge-suite/surge-2-16-B-QDM2.mov mov "-c copy -frames:a 1" "-c copy"
+
+# Matroska has no block alignment, it comes from the codec configuration.
+FATE_MOV_FFMPEG_SAMPLES-$(call FRAMECRC, MOV MATROSKA,, MOV_MUXER MATROSKA_MUXER PIPE_PROTOCOL) += fate-mov-qdmc-matroska-remux
+fate-mov-qdmc-matroska-remux: CMD = ffmpeg -i $(TARGET_SAMPLES)/qdmc/rumcoke.mov -map 0:a -c copy -frames:a 2 -f matroska - | \
+    ffmpeg -i pipe:0 -c copy -movflags empty_moov -f mov - | framecrc -i pipe:0 -c copy
+
 # QDMC configuration must be written back in a wave atom
 FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, MOV, QDMC_DECODER) += fate-mov-qdmc-remux
 fate-mov-qdmc-remux: CMD = transcode mov $(TARGET_SAMPLES)/qdmc/rumcoke.mov mov "-c copy -t 0.4" "-c copy"
@@ -1042,6 +1051,16 @@ fate-mov-cover-long-chapters: CMD = run_with_temp "$(FFMPEG) -nostdin -v error -
   -f ffmetadata -i $(TARGET_PATH)/tests/data/mov-long-chapters.ffmeta -i $(TARGET_SAMPLES)/cover_art/Owner-iTunes_9.0.3.15.m4a \
   -map '[a]' -map 1:v:0 -map_chapters 0 -c:a aac -c:v copy -disposition:v attached_pic -movie_timescale 10000000 -movflags disable_chpl -f ipod -y" \
   "ffprobe$(PROGSSUF)$(EXESUF) -v error -of compact=p=0 -show_entries stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title" m4b
+
+# Above 65535 Hz, version 2 carries the codec block geometry.
+tests/data/mov-adpcm_ms-96k.wav: TAG = GEN
+tests/data/mov-adpcm_ms-96k.wav: ffmpeg$(PROGSSUF)$(EXESUF) tests/data/asynth-96000-1.wav | tests/data
+	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin -v error -fflags +bitexact -i $(TARGET_PATH)/tests/data/asynth-96000-1.wav -t 0.1 -c:a adpcm_ms -flags +bitexact -fflags +bitexact -y $(TARGET_PATH)/$@
+
+FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, ADPCM_MS_ENCODER ADPCM_MS_DECODER PCM_S16LE_DECODER PCM_S16LE_ENCODER WAV_MUXER WAV_DEMUXER MOV_MUXER MOV_DEMUXER FRAMECRC_MUXER FILE_PROTOCOL PIPE_PROTOCOL) += fate-mov-adpcm-ms-96k
+fate-mov-adpcm-ms-96k: tests/data/mov-adpcm_ms-96k.wav
+fate-mov-adpcm-ms-96k: CMD = transcode wav $(TARGET_PATH)/tests/data/mov-adpcm_ms-96k.wav mov \
+  "-c:a copy" "-c:a pcm_s16le" "-show_entries stream=codec_name,sample_rate,channels,duration_ts"
 
 FATE_FFMPEG += $(FATE_MOV_FFMPEG-yes)
 FATE_FFMPEG_FFPROBE += $(FATE_MOV_FFMPEG_FFPROBE-yes)
