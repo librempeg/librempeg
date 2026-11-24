@@ -83,9 +83,10 @@
 static const AVOption options[] = {
     { "brand",    "Override major brand", offsetof(MOVMuxContext, major_brand),   AV_OPT_TYPE_STRING, {.str = NULL}, .flags = AV_OPT_FLAG_ENCODING_PARAM },
     { "empty_hdlr_name", "write zero-length name string in hdlr atoms within mdia and minf atoms", offsetof(MOVMuxContext, empty_hdlr_name), AV_OPT_TYPE_BOOL, {.i64 = 0}, 0, 1, AV_OPT_FLAG_ENCODING_PARAM},
+    { "encryption_scheme",    "Configures the encryption scheme, allowed values are none, cenc-aes-ctr or cenc-aes-cbc", offsetof(MOVMuxContext, encryption_scheme_str),   AV_OPT_TYPE_STRING, {.str = "none"}, .flags = AV_OPT_FLAG_ENCODING_PARAM },
     { "encryption_key", "The media encryption key (hex)", offsetof(MOVMuxContext, encryption_key), AV_OPT_TYPE_BINARY, .flags = AV_OPT_FLAG_ENCODING_PARAM },
     { "encryption_kid", "The media encryption key identifier (hex)", offsetof(MOVMuxContext, encryption_kid), AV_OPT_TYPE_BINARY, .flags = AV_OPT_FLAG_ENCODING_PARAM },
-    { "encryption_scheme",    "Configures the encryption scheme, allowed values are none, cenc-aes-ctr", offsetof(MOVMuxContext, encryption_scheme_str),   AV_OPT_TYPE_STRING, {.str = NULL}, .flags = AV_OPT_FLAG_ENCODING_PARAM },
+    { "encryption_iv", "The media encryption iv (hex)", offsetof(MOVMuxContext, encryption_iv), AV_OPT_TYPE_BINARY, .flags = AV_OPT_FLAG_ENCODING_PARAM },
     { "frag_duration", "Maximum fragment duration", offsetof(MOVMuxContext, max_fragment_duration), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, AV_OPT_FLAG_ENCODING_PARAM},
     { "frag_interleave", "Interleave samples within fragments (max number of consecutive samples, lower is tighter interleaving, but with more overhead)", offsetof(MOVMuxContext, frag_interleave), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, AV_OPT_FLAG_ENCODING_PARAM },
     { "frag_size", "Maximum fragment size", offsetof(MOVMuxContext, max_fragment_size), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, AV_OPT_FLAG_ENCODING_PARAM},
@@ -3708,7 +3709,7 @@ static int mov_write_stbl_tag(AVFormatContext *s, AVIOContext *pb, MOVMuxContext
     mov_write_stsc_tag(pb, track);
     mov_write_stsz_tag(pb, track);
     mov_write_stco_tag(pb, track);
-    if (track->cenc.aes_ctr && !(mov->flags & FF_MOV_FLAG_FRAGMENT)) {
+    if ((track->cenc.aes_ctr || track->cenc.aes_cbc) && (track->entry || !(mov->flags & FF_MOV_FLAG_FRAGMENT))) {
         ff_mov_cenc_write_stbl_atoms(&track->cenc, pb, 0);
     }
     if (track->par->codec_id == AV_CODEC_ID_OPUS || track->par->codec_id == AV_CODEC_ID_AAC) {
@@ -6283,15 +6284,17 @@ static void mov_prune_frag_info(MOVMuxContext *mov, int tracks, int max)
     }
 }
 
-static int mov_write_tfdt_tag(AVIOContext *pb, MOVTrack *track)
+static int mov_write_tfdt_tag(AVIOContext *pb, MOVTrack *track, MOVMuxContext *ctx)
 {
     int64_t pos = avio_tell(pb);
+    int64_t time = track->cluster[0].dts - track->start_dts;
 
     avio_wb32(pb, 0); /* size */
     ffio_wfourcc(pb, "tfdt");
     avio_w8(pb, 1); /* version */
     avio_wb24(pb, 0);
-    avio_wb64(pb, track->cluster[0].dts - track->start_dts);
+
+    avio_wb64(pb, time);
     return update_size(pb, pos);
 }
 
@@ -6306,7 +6309,7 @@ static int mov_write_traf_tag(AVIOContext *pb, MOVMuxContext *mov,
 
     mov_write_tfhd_tag(pb, mov, track, moof_offset);
     if (mov->mode != MODE_ISM)
-        mov_write_tfdt_tag(pb, track);
+        mov_write_tfdt_tag(pb, track, mov);
     for (i = 1; i < track->entry; i++) {
         if (track->cluster[i].pos != track->cluster[i - 1].pos + track->cluster[i - 1].size) {
             mov_write_trun_tag(pb, mov, track, moof_size, start, i);
@@ -6331,8 +6334,9 @@ static int mov_write_traf_tag(AVIOContext *pb, MOVMuxContext *mov,
         }
     }
 
-    if (track->cenc.aes_ctr && (mov->flags & FF_MOV_FLAG_FRAGMENT))
+    if ((track->cenc.aes_ctr || track->cenc.aes_cbc) && mov->flags & FF_MOV_FLAG_FRAGMENT) {
         ff_mov_cenc_write_stbl_atoms(&track->cenc, pb, moof_offset);
+    }
 
     return update_size(pb, pos);
 }
@@ -6354,7 +6358,7 @@ static int mov_write_moof_tag_internal(AVIOContext *pb, MOVMuxContext *mov,
             continue;
         if (!track->entry)
             continue;
-        if (track->cenc.aes_ctr && (mov->flags & FF_MOV_FLAG_FRAGMENT))
+        if ((track->cenc.aes_ctr || track->cenc.aes_cbc) && (mov->flags & FF_MOV_FLAG_FRAGMENT))
             mov_write_pssh_tag(pb, track->st);
         mov_write_traf_tag(pb, mov, track, pos, moof_size);
     }
@@ -6362,7 +6366,7 @@ static int mov_write_moof_tag_internal(AVIOContext *pb, MOVMuxContext *mov,
     return update_size(pb, pos);
 }
 
-static int mov_write_sidx_tag(AVIOContext *pb,
+static int mov_write_sidx_tag(MOVMuxContext *ctx, AVIOContext *pb,
                               MOVTrack *track, int ref_size, int total_sidx_size)
 {
     int64_t pos = avio_tell(pb), offset_pos, end_pos;
@@ -6449,7 +6453,7 @@ static int mov_write_sidx_tags(AVIOContext *pb, MOVMuxContext *mov,
             // since we read it from frag_info instead.
             if (!track->entry && ref_size > 0)
                 continue;
-            total_size -= mov_write_sidx_tag(avio_buf, track, ref_size,
+            total_size -= mov_write_sidx_tag(mov, avio_buf, track, ref_size,
                                              total_size);
         }
         if (round == 0) {
@@ -7123,7 +7127,7 @@ static int mov_finish_fragment(MOVMuxContext *mov, MOVTrack *track,
                track->cluster, track->entry * sizeof(*track->cluster));
         track->entry_written += track->entry;
     }
-    if (track->cenc.aes_ctr)
+    if (track->cenc.aes_ctr || track->cenc.aes_cbc)
         ff_mov_cenc_flush(&track->cenc);
     if (track->fragment_bounds) {
         int64_t start = track->cluster[0].dts;
@@ -7840,7 +7844,7 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
             avio_write(pb, reformatted_data, size);
         } else {
             if (trk->cenc.aes_ctr) {
-                size = ff_mov_cenc_avc_parse_nal_units(&trk->cenc, pb, pkt->data, size);
+                size = ff_mov_cenc_avc_parse_nal_units(s, &trk->cenc, pb, pkt->data, size);
                 if (size < 0) {
                     ret = size;
                     goto err;
@@ -7860,8 +7864,8 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
                 return ret;
             avio_write(pb, reformatted_data, size);
         } else {
-            if (trk->cenc.aes_ctr) {
-                size = ff_mov_cenc_avc_parse_nal_units(&trk->cenc, pb, pkt->data, size);
+            if (trk->cenc.aes_ctr || trk->cenc.aes_cbc) {
+                size = ff_mov_cenc_avc_parse_nal_units(s, &trk->cenc, pb, pkt->data, size);
                 if (size < 0) {
                     ret = size;
                     goto err;
@@ -7891,8 +7895,8 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
                 return ret;
             avio_write(pb, reformatted_data, size);
         } else {
-            if (trk->cenc.aes_ctr) {
-                size = ff_mov_cenc_avc_parse_nal_units(&trk->cenc, pb, pkt->data, size);
+            if (trk->cenc.aes_ctr || trk->cenc.aes_cbc) {
+                size = ff_mov_cenc_avc_parse_nal_units(s, &trk->cenc, pb, pkt->data, size);
                 if (size < 0) {
                     ret = size;
                     goto err;
@@ -7901,7 +7905,7 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
                 size = ff_nal_parse_units(pb, pkt->data, pkt->size);
             }
         }
-    } else if (par->codec_id == AV_CODEC_ID_AV1 && !trk->cenc.aes_ctr) {
+    } else if (par->codec_id == AV_CODEC_ID_AV1 && !trk->cenc.aes_ctr && !trk->cenc.aes_cbc) {
         if (trk->hint_track >= 0 && trk->hint_track < mov->nb_tracks) {
             ret = ff_av1_filter_obus_buf(pkt->data, &reformatted_data,
                                          &size, &offset);
@@ -7946,20 +7950,27 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
 
         avio_write(s->pb, pkt->data, pkt->size);
     } else {
-        if (trk->cenc.aes_ctr) {
+        if (trk->cenc.aes_ctr || trk->cenc.aes_cbc) {
             uint8_t *extradata = trk->extradata[trk->last_stsd_index];
             int extradata_size = trk->extradata_size[trk->last_stsd_index];
             if (par->codec_id == AV_CODEC_ID_H264 && extradata_size > 4) {
                 int nal_size_length = (extradata[4] & 0x3) + 1;
-                ret = ff_mov_cenc_avc_write_nal_units(s, &trk->cenc, nal_size_length, pb, pkt->data, size);
+                ret = ff_mov_cenc_write_units(s, &trk->cenc, nal_size_length, pb, pkt->data, size);
             } else if(par->codec_id == AV_CODEC_ID_HEVC && extradata_size > 21) {
                 int nal_size_length = (extradata[21] & 0x3) + 1;
-                ret = ff_mov_cenc_avc_write_nal_units(s, &trk->cenc, nal_size_length, pb, pkt->data, size);
+                ret = ff_mov_cenc_write_units(s, &trk->cenc, nal_size_length, pb, pkt->data, size);
             } else if(par->codec_id == AV_CODEC_ID_VVC) {
                 ret = AVERROR_PATCHWELCOME;
             } else if(par->codec_id == AV_CODEC_ID_AV1) {
                 av_assert0(size == pkt->size);
-                ret = ff_mov_cenc_av1_write_obus(s, &trk->cenc, pb, pkt);
+                ret = ff_mov_cenc_write_units(s, &trk->cenc, 0, pb, pkt->data, size);
+                if (ret > 0) {
+                    size = ret;
+                    ret = 0;
+                }
+            } else if(par->codec_id == AV_CODEC_ID_VP9) {
+                av_assert0(size == pkt->size);
+                ret = ff_mov_cenc_write_units(s, &trk->cenc, 0, pb, pkt->data, size);
                 if (ret > 0) {
                     size = ret;
                     ret = 0;
@@ -9048,6 +9059,10 @@ static int mov_init_iamf_track(AVFormatContext *s)
 static int mov_init(AVFormatContext *s)
 {
     MOVMuxContext *mov = s->priv_data;
+    int use_cenc = mov->encryption_scheme_str &&
+                   !strcmp(mov->encryption_scheme_str, "cenc-aes-ctr");
+    int use_cbcs = mov->encryption_scheme_str &&
+                   !strcmp(mov->encryption_scheme_str, "cenc-aes-cbc");
     int has_iamf = 0;
     int i, ret;
 
@@ -9340,6 +9355,12 @@ static int mov_init(AVFormatContext *s)
                 return AVERROR(EINVAL);
             }
 
+            if (mov->encryption_iv_len != 0 && mov->encryption_iv_len != CBCS_IV_SIZE) {
+                av_log(s, AV_LOG_ERROR, "Invalid iv len %d expected %d\n",
+                    mov->encryption_iv_len, CBCS_IV_SIZE);
+                return AVERROR(EINVAL);
+            }
+
             if (mov->encryption_kid_len != CENC_KID_SIZE) {
                 av_log(s, AV_LOG_ERROR, "Invalid encryption kid len %d expected %d\n",
                     mov->encryption_kid_len, CENC_KID_SIZE);
@@ -9349,6 +9370,22 @@ static int mov_init(AVFormatContext *s)
             av_log(s, AV_LOG_ERROR, "unsupported encryption scheme %s\n",
                 mov->encryption_scheme_str);
             return AVERROR(EINVAL);
+        }
+
+        if (mov->flags & FF_MOV_FLAG_FRAGMENT &&
+            mov->flags & FF_MOV_FLAG_DEFAULT_BASE_MOOF && mov->major_brand) {
+            static const char early_brands[][5] = {
+                "isom", "avc1", "iso2", "iso3", "iso4", "mp41",
+            };
+            for (int i = 0; i < FF_ARRAY_ELEMS(early_brands); i++) {
+                if (!strncmp(mov->major_brand, early_brands[i], 4)) {
+                    av_log(s, AV_LOG_WARNING,
+                            "Brand %.4s conflicts with default-base-is-moof. "
+                            "For MP4, omit -brand to select the default.\n",
+                            mov->major_brand);
+                    break;
+                }
+            }
         }
     }
 
@@ -9606,10 +9643,18 @@ static int mov_init(AVFormatContext *s)
         avpriv_set_pts_info(st, 64, 1, track->timescale);
 
         if (mov->encryption_scheme == MOV_ENC_CENC_AES_CTR) {
-            ret = ff_mov_cenc_init(&track->cenc, mov->encryption_key,
+            ret = ff_mov_cenc_init(&track->cenc, mov->encryption_scheme_str, mov->encryption_key, NULL,
                 (track->par->codec_id == AV_CODEC_ID_H264 || track->par->codec_id == AV_CODEC_ID_HEVC ||
-                 track->par->codec_id == AV_CODEC_ID_VVC || track->par->codec_id == AV_CODEC_ID_AV1),
-                 track->par->codec_id, s->flags & AVFMT_FLAG_BITEXACT);
+                 track->par->codec_id == AV_CODEC_ID_VVC || track->par->codec_id == AV_CODEC_ID_AV1 ||
+                 track->par->codec_id == AV_CODEC_ID_VP9), track->par->codec_id, s->flags & AVFMT_FLAG_BITEXACT, s);
+            if (ret)
+                return ret;
+        } else if (mov->encryption_scheme == MOV_ENC_CENC_AES_CBC) {
+            ret = ff_mov_cenc_init(&track->cenc, mov->encryption_scheme_str, mov->encryption_key, mov->encryption_iv,
+                1, track->par->codec_id, s->flags & AVFMT_FLAG_BITEXACT, s);
+            if (ret)
+                return ret;
+            ret = ff_mov_cbcs_set_extradata(s, &track->cenc, track->par->codec_type, track->par);
             if (ret)
                 return ret;
         }
