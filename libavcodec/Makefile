@@ -1241,6 +1241,7 @@ SHLIBOBJS-$(HAVE_THREADS)              += thread.o
 
 # General libavformat dependencies
 OBJS-$(CONFIG_FITS_DEMUXER)            += fits.o
+OBJS-$(CONFIG_MOV_DEMUXER)             += dca.o dca_sample_rate_tab.o
 OBJS-$(CONFIG_TAK_DEMUXER)             += tak.o
 
 # libavformat dependencies for static builds
