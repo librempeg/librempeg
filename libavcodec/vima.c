@@ -146,6 +146,9 @@ static av_cold int decode_init(AVCodecContext *avctx)
 {
     static AVOnce init_static_once = AV_ONCE_INIT;
 
+    if (avctx->sample_rate <= 0)
+        return AVERROR(EINVAL);
+
     avctx->sample_fmt = AV_SAMPLE_FMT_S16;
     if (avctx->profile && avctx->ch_layout.nb_channels <= 0)
         return AVERROR(EINVAL);
