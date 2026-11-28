@@ -201,6 +201,7 @@ static int mxpeg_decode_frame(AVCodecContext *avctx, AVFrame *rframe,
     const uint8_t *buf_end, *buf_ptr;
     int start_code;
     int ret;
+    int scan_decoded = 0;
 
     if (avctx->skip_frame == AVDISCARD_ALL)
         return AVERROR_PATCHWELCOME;
@@ -319,6 +320,7 @@ static int mxpeg_decode_frame(AVCodecContext *avctx, AVFrame *rframe,
                 if (ret < 0 && (avctx->err_recognition & AV_EF_EXPLODE))
                     return ret;
             }
+            scan_decoded = 1;
 
             break;
         }
@@ -327,7 +329,7 @@ static int mxpeg_decode_frame(AVCodecContext *avctx, AVFrame *rframe,
     }
 
 the_end:
-    if (jpg->got_picture) {
+    if (jpg->got_picture && scan_decoded) {
         int ret = av_frame_ref(rframe, jpg->picture_ptr);
         if (ret < 0)
             return ret;
