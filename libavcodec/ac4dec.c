@@ -2059,12 +2059,13 @@ static int asf_transform_info(AC4DecodeContext *s, Substream *ss,
             ssch->scp.transf_length[1] = get_transfer_length_from_idx(s, ssch->scp.transf_length_idx[1]);
         } else {
             ssch->scp.transf_length[0] = s->frame_len_base;
-            ssch->scp.transf_length[1] = 0;
+            ssch->scp.transf_length[1] = s->frame_len_base;
         }
     } else {
-        ssch->scp.long_frame = 0;
         ssch->scp.transf_length_idx[0] = get_bits(gb, 2);
         ssch->scp.transf_length[0] = get_transfer_length_from_idx(s, ssch->scp.transf_length_idx[0]);
+        ssch->scp.transf_length[1] = ssch->scp.transf_length[0];
+        ssch->scp.long_frame = ssch->scp.transf_length[0] == s->frame_len_base;
     }
 
     return 0;
@@ -2072,7 +2073,7 @@ static int asf_transform_info(AC4DecodeContext *s, Substream *ss,
 
 static int get_msfbl_bits(int transf_length)
 {
-    if (transf_length <= 2048 && transf_length >= 1536)
+    if (transf_length >= 1536)
         return 3;
 
     return 2;
@@ -2100,7 +2101,7 @@ static int get_grp_bits(AC4DecodeContext *s, SubstreamChannel *ssch)
     }
 
     if (s->frame_len_base <= 512) {
-        if (ssch->scp.transf_length_idx[0] >= FF_ARRAY_ELEMS(n_grp_bits_b))
+        if (ssch->scp.transf_length_idx[0] >= FF_ARRAY_ELEMS(n_grp_bits_c))
             return AVERROR_INVALIDDATA;
 
         return n_grp_bits_c[ssch->scp.transf_length_idx[0]];
@@ -2111,7 +2112,7 @@ static int get_grp_bits(AC4DecodeContext *s, SubstreamChannel *ssch)
 
 static int get_msfb_bits(int transf_length)
 {
-    if (transf_length <= 2048 && transf_length >= 384)
+    if (transf_length >= 384)
         return 6;
 
     if (transf_length <= 256 && transf_length >= 192)
@@ -2122,7 +2123,7 @@ static int get_msfb_bits(int transf_length)
 
 static int get_side_bits(int transf_length)
 {
-    if (transf_length <= 2048 && transf_length >= 480)
+    if (transf_length >= 480)
         return 5;
 
     if (transf_length <= 384 && transf_length >= 240)
@@ -2547,6 +2548,8 @@ static int sf_info(AC4DecodeContext *s, Substream *ss,
 {
     SubstreamChannel *ssch = &ss->ssch[ch_id];
     int ret = 0;
+
+    memset(&ssch->scp, 0, sizeof(ssch->scp));
 
     ssch->scp.dual_maxsfb = dual_maxsfb;
     ssch->scp.side_limited = side_limited;
@@ -3232,11 +3235,11 @@ static int freq_res(uint8_t *atsg_sig, int atsg, int aspx_tsg_ptr,
         freq_res = 0;
         break;
     case 2:
-        if ((atsg < aspx_tsg_ptr && num_aspx_timeslots > 8) ||
-            (atsg_sig[atsg+1]-atsg_sig[atsg]) > (num_aspx_timeslots/6.0+3.25))
+        if (atsg < aspx_tsg_ptr && num_aspx_timeslots > 8) {
             freq_res = 1;
-        else
-            freq_res = 0;
+        } else {
+            freq_res = (atsg_sig[atsg+1]-atsg_sig[atsg]) > (num_aspx_timeslots/6.0+3.25);
+        }
         break;
     case 3:
         freq_res = 1;
@@ -3288,8 +3291,9 @@ static int aspx_atsg(AC4DecodeContext *s, Substream *ss, SubstreamChannel *ssch,
     if (ssch->num_atsg_sig_prev == 0)
         ssch->num_atsg_sig_prev = ssch->num_atsg_sig;
 
-    if (ssch->previous_stop_pos == 0)
+    if (iframe)
         ssch->previous_stop_pos = s->num_aspx_timeslots;
+    av_log(s->avctx, AV_LOG_DEBUG, "previous_stop_pos: %d\n", ssch->previous_stop_pos);
 
     if (ssch->aspx_int_class == FIXFIX) {
         get_tab_border(ssch->atsg_sig, s->num_aspx_timeslots, num_atsg_sig);
@@ -3335,7 +3339,7 @@ static int aspx_atsg(AC4DecodeContext *s, Substream *ss, SubstreamChannel *ssch,
                                                                   ssch->aspx_int_class,
                                                                   num_atsg_sig)];
         for (int atsg = 0; atsg < num_atsg_sig; atsg++)
-            ssch->atsg_freqres[atsg] = freq_res(ssch->atsg_sig, atsg, ssch->aspx_tsg_ptr,
+            ssch->atsg_freqres[atsg] = freq_res(ssch->atsg_sig, atsg, FFMAX(0, ssch->aspx_tsg_ptr),
                                                 s->num_aspx_timeslots, ss->aspx_freq_res_mode,
                                                 ssch->aspx_freq_res);
     }
@@ -3344,6 +3348,7 @@ static int aspx_atsg(AC4DecodeContext *s, Substream *ss, SubstreamChannel *ssch,
 
     for (int atsg = 0; atsg < num_atsg_sig; atsg++) {
         av_log(s->avctx, AV_LOG_DEBUG, "atsg_sig[%d]: %d\n", atsg, ssch->atsg_sig[atsg]);
+        av_log(s->avctx, AV_LOG_DEBUG, "atsg_freqres[%d]: %d\n", atsg, ssch->atsg_freqres[atsg]);
 
         if (ssch->atsg_freqres[atsg])
             ssch->num_sbg_sig[1] = ssch->num_sbg_sig_highres;
@@ -3366,17 +3371,19 @@ static int aspx_atsg(AC4DecodeContext *s, Substream *ss, SubstreamChannel *ssch,
 static int aspx_framing(AC4DecodeContext *s, Substream *ss, SubstreamChannel *ssch, const int iframe)
 {
     GetBitContext *gb = &s->gbc;
-    int num_env;
+    int num_env, aspx_int_class;
 
     ssch->aspx_num_rel_left = 0;
     ssch->aspx_num_rel_right = 0;
 
     memset(ssch->aspx_freq_res, 0, sizeof(ssch->aspx_freq_res));
 
-    ssch->aspx_int_class = get_vlc2(gb, aspx_int_class_vlc.table,
-                                    aspx_int_class_vlc.bits, 3);
-    if (ssch->aspx_int_class < 0)
+    aspx_int_class = get_vlc2(gb, aspx_int_class_vlc.table,
+                              aspx_int_class_vlc.bits, 3);
+    av_log(s->avctx, AV_LOG_DEBUG, "aspx_int_class: %d\n", aspx_int_class);
+    if (aspx_int_class < 0)
         return AVERROR_INVALIDDATA;
+    ssch->aspx_int_class = aspx_int_class;
 
     switch (ssch->aspx_int_class) {
     case FIXFIX:
@@ -3387,8 +3394,11 @@ static int aspx_framing(AC4DecodeContext *s, Substream *ss, SubstreamChannel *ss
         }
         ssch->aspx_num_env = num_env;
 
-        if (ss->aspx_freq_res_mode == 0)
+        if (ss->aspx_freq_res_mode == 0) {
             ssch->aspx_freq_res[0] = get_bits1(gb);
+            for (int env = 1; env < ssch->aspx_num_env; env++)
+                ssch->aspx_freq_res[env] = ssch->aspx_freq_res[0];
+        }
         break;
     case FIXVAR:
         ssch->aspx_var_bord_right = get_bits(gb, 2);
@@ -3397,8 +3407,7 @@ static int aspx_framing(AC4DecodeContext *s, Substream *ss, SubstreamChannel *ss
             ssch->aspx_rel_bord_right[i] = 2 * get_bits(gb, 1 + (s->num_aspx_timeslots > 8)) + 2;
         break;
     case VARVAR:
-        if (iframe)
-            ssch->aspx_var_bord_left = get_bits(gb, 2);
+        ssch->aspx_var_bord_left = iframe ? get_bits(gb, 2) : 0;
         ssch->aspx_num_rel_left = get_bits(gb, 1 + (s->num_aspx_timeslots > 8));
         for (int i = 0; i < ssch->aspx_num_rel_left; i++)
             ssch->aspx_rel_bord_left[i] = 2 * get_bits(gb, 1 + (s->num_aspx_timeslots > 8)) + 2;
@@ -3408,8 +3417,7 @@ static int aspx_framing(AC4DecodeContext *s, Substream *ss, SubstreamChannel *ss
             ssch->aspx_rel_bord_right[i] = 2 * get_bits(gb, 1 + (s->num_aspx_timeslots > 8)) + 2;
         break;
     case VARFIX:
-        if (iframe)
-            ssch->aspx_var_bord_left = get_bits(gb, 2);
+        ssch->aspx_var_bord_left = iframe ? get_bits(gb, 2) : 0;
         ssch->aspx_num_rel_left = get_bits(gb, 1 + (s->num_aspx_timeslots > 8));
         for (int i = 0; i < ssch->aspx_num_rel_left; i++)
             ssch->aspx_rel_bord_left[i] = 2 * get_bits(gb, 1 + (s->num_aspx_timeslots > 8)) + 2;
@@ -3471,6 +3479,8 @@ static int aspx_hfgen_iwc_2ch(AC4DecodeContext *s, Substream *ss,
     memcpy(ssch1->aspx_tna_mode_prev, ssch1->aspx_tna_mode, sizeof(ssch1->aspx_tna_mode));
     memset(ssch0->aspx_tna_mode, 0, sizeof(ssch0->aspx_tna_mode));
     memset(ssch1->aspx_tna_mode, 0, sizeof(ssch1->aspx_tna_mode));
+    memset(ssch0->aspx_add_harmonic, 0, sizeof(ssch0->aspx_add_harmonic));
+    memset(ssch1->aspx_add_harmonic, 0, sizeof(ssch1->aspx_add_harmonic));
     memset(ssch0->aspx_fic_used_in_sfb, 0, sizeof(ssch0->aspx_fic_used_in_sfb));
     memset(ssch1->aspx_fic_used_in_sfb, 0, sizeof(ssch1->aspx_fic_used_in_sfb));
     memset(ssch0->aspx_tic_used_in_slot, 0, sizeof(ssch0->aspx_tic_used_in_slot));
@@ -3868,6 +3878,7 @@ static int aspx_data_2ch(AC4DecodeContext *s, Substream *ss,
         ssch0->aspx_qmode_env = ssch1->aspx_qmode_env = 0;
 
     ssch0->aspx_balance = ssch1->aspx_balance = get_bits1(gb);
+    av_log(s->avctx, AV_LOG_DEBUG, "aspx_balance: %d\n", ssch0->aspx_balance);
 
     if (ssch0->aspx_balance == 0) {
         ret = aspx_framing(s, ss, ssch1, iframe);
@@ -3883,6 +3894,7 @@ static int aspx_data_2ch(AC4DecodeContext *s, Substream *ss,
         ssch1->aspx_num_noise = ssch0->aspx_num_noise;
         ssch1->num_atsg_sig = ssch0->num_atsg_sig;
         ssch1->num_atsg_noise = ssch0->num_atsg_noise;
+        ssch1->previous_stop_pos = ssch0->previous_stop_pos;
         memcpy(ssch1->sbg_sig, ssch0->sbg_sig, sizeof(ssch0->sbg_sig));
         memcpy(ssch1->atsg_sig, ssch0->atsg_sig, sizeof(ssch0->atsg_sig));
         memcpy(ssch1->num_sbg_sig, ssch0->num_sbg_sig, sizeof(ssch0->num_sbg_sig));
@@ -4361,7 +4373,8 @@ static int sf_info_lfe(AC4DecodeContext *s, Substream *ss,
     ssch->scp.long_frame = 1;
     ssch->scp.max_sfb[0] = get_bits(gb, n_msfbl_bits);
     ssch->scp.num_window_groups = 1;
-    ssch->scp.transf_length_idx[0] = 4;
+    ssch->scp.transf_length_idx[0] = 3;
+    ssch->scp.transf_length[0] = ssch->scp.transf_length[1] = s->frame_len_base;
 
     return asf_psy_elements(s, ss, ssch, n_grp_bits);
 }
