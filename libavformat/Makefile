@@ -285,6 +285,7 @@ OBJS-$(CONFIG_EALAYER3_DEMUXER)          += ealayer3.o
 OBJS-$(CONFIG_ECM_DEMUXER)               += ecm.o
 OBJS-$(CONFIG_EPAF_DEMUXER)              += epafdec.o pcm.o
 OBJS-$(CONFIG_ESF_DEMUXER)               += esf.o pcm.o
+OBJS-$(CONFIG_ESMP_DEMUXER)              += esmp.o pcm.o
 OBJS-$(CONFIG_EXST_DEMUXER)              += exst.o pcm.o
 OBJS-$(CONFIG_FBLPCM_DEMUXER)            += fblpcm.o pcm.o
 OBJS-$(CONFIG_FFMETADATA_DEMUXER)        += ffmetadec.o

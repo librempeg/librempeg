@@ -227,6 +227,7 @@ extern const FFInputFormat  ff_ealayer3_demuxer;
 extern const FFInputFormat  ff_ecm_demuxer;
 extern const FFInputFormat  ff_epaf_demuxer;
 extern const FFInputFormat  ff_esf_demuxer;
+extern const FFInputFormat  ff_esmp_demuxer;
 extern const FFInputFormat  ff_exst_demuxer;
 extern const FFInputFormat  ff_evc_demuxer;
 extern const FFOutputFormat ff_evc_muxer;
