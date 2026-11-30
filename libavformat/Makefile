@@ -803,7 +803,6 @@ OBJS-$(CONFIG_SPDIF_DEMUXER)             += spdif.o spdifdec.o
 OBJS-$(CONFIG_SPDIF_MUXER)               += spdif.o spdifenc.o
 OBJS-$(CONFIG_SPM_DEMUXER)               += spm.o pcm.o
 OBJS-$(CONFIG_SPSD_DEMUXER)              += spsd.o pcm.o
-OBJS-$(CONFIG_SPEEX_MUXER)               += vorbis/comment/writer.o
 OBJS-$(CONFIG_SQUARE_PS2FMV_DEMUXER)     += square_ps2fmv.o
 OBJS-$(CONFIG_SRT_DEMUXER)               += srtdec.o subtitles.o
 OBJS-$(CONFIG_SRT_MUXER)                 += srtenc.o

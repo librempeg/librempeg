@@ -750,13 +750,42 @@ static int header_try_dat_sz_dat(AVFormatContext *s)
     return 1;
 }
 
+/* similar to ff_mpeg1_default_intra_matrix (from libavcodec/mpeg12data.[h/c]), although it doesn't looked zig-zagged */
+static unsigned char datv1_intra_quant_matrix[64] = {
+     8, 16, 16, 19, 16, 19, 22, 22,
+    22, 22, 22, 22, 26, 24, 26, 27,
+    27, 27, 26, 26, 26, 26, 27, 27,
+    27, 29, 29, 29, 34, 34, 34, 29,
+    29, 29, 27, 27, 29, 29, 32, 32,
+    34, 34, 37, 38, 37, 35, 35, 34,
+    35, 38, 38, 40, 40, 40, 48, 48,
+    46, 46, 56, 56, 58, 69, 69, 83
+};
+
+/* 100% identical to ff_mpeg1_default_non_intra_matrix (from libavcodec/mpeg12data.[h/c]) */
+static unsigned char datv1_nonintra_quant_matrix[64] = {
+    16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16
+};
+
+#define IPU_EXTRADATA_SIZE 3 + (2 + 64) + (2 + 64)
+#define IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET 3
+#define IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET 3 + (2 + 64)
+
 static int read_header(AVFormatContext *s)
 {
     SquarePS2FMVDemuxContext *ps2fmv = s->priv_data;
     AVIOContext *pb = s->pb;
     AVStream *st = NULL;
     int64_t start_offset = 0;
-    uint16_t nb_frames, frame_h, frame_w;
+    int32_t nb_frames;
+    int16_t frame_h, frame_w;
     int ret;
 
     /* (todo) again, only the standalone v1 dat format is parsed here. */
@@ -780,8 +809,7 @@ goto_parse:
     if (ps2fmv->is_standalone_v1_dat == 10)
     {
         avio_skip(pb, 8);
-        nb_frames = avio_rl16(pb);
-        avio_rl16(pb);
+        nb_frames = avio_rl32(pb);
         frame_w = avio_rl16(pb);
         frame_h = avio_rl16(pb);
 
@@ -805,15 +833,24 @@ goto_parse:
         ps2fmv->video_stream_index = st->index;
         ffstream(st)->need_parsing = AVSTREAM_PARSE_FULL_RAW;
 
-        if ((ret = ff_alloc_extradata(st->codecpar, 3)) < 0)
+        if ((ret = ff_alloc_extradata(st->codecpar, IPU_EXTRADATA_SIZE)) < 0)
             return ret;
 
-        if (st->codecpar->extradata_size != 3)
+        if (st->codecpar->extradata_size != IPU_EXTRADATA_SIZE)
             return AVERROR_INVALIDDATA;
 
         AV_WB8(st->codecpar->extradata, 1);
         AV_WB8(st->codecpar->extradata+1, 0);
         AV_WB8(st->codecpar->extradata+2, 1);
+        AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+0), 1);
+        AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+1), 0);
+        AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+0), 1);
+        AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+1), 0);
+
+        for (int i = 0; i < 64; i++) {
+            AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+2)+i, datv1_intra_quant_matrix[i]);
+            AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+2)+i, datv1_nonintra_quant_matrix[i]);
+        }
 
         avio_seek(pb, start_offset, SEEK_SET);
     } else if ((ps2fmv->dat_sz_is_sz == 3) | (ps2fmv->dat_sz_is_dat == 11)) {
@@ -960,10 +997,15 @@ static int square_ps2fmv_read_iq_from_sz(AVFormatContext *s)
             AV_WB8(st->codecpar->extradata, 1);
             AV_WB8(st->codecpar->extradata+1, 0);
             AV_WB8(st->codecpar->extradata+2, 1);
+            AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+0), 1);
+            AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+1), 0);
+            AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+0), 1);
+            AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+1), 0);
+
             avio_seek(dat_sz->sz, dat_sz->intra_quant_matrix_offset, SEEK_SET);
-            avio_read(dat_sz->sz, st->codecpar->extradata+3, 64);
+            avio_read(dat_sz->sz, st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+2), 64);
             avio_seek(dat_sz->sz, dat_sz->non_intra_quant_matrix_offset, SEEK_SET);
-            avio_read(dat_sz->sz, st->codecpar->extradata+(3+64), 64);
+            avio_read(dat_sz->sz, st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+2), 64);
 
             ps2fmv->intra_quant_read = 1;
         }
@@ -1036,7 +1078,7 @@ static int square_ps2fmv_read_sz_packet(AVFormatContext *s, AVPacket *pkt)
                 st->start_time             = 0;
                 ffstream(st)->need_parsing = AVSTREAM_PARSE_TIMESTAMPS;
                 avpriv_set_pts_info(st, 64, 1, 25);
-                ps2fmv->video_stream_index = st->index;  
+                ps2fmv->video_stream_index = st->index;
 
                 #if 0
                 if ((ret = ff_alloc_extradata(st->codecpar, 2 + 64 + 64 + sizeof(int))) < 0)
