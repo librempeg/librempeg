@@ -2765,9 +2765,11 @@ const FFCodec ff_mpegvideo_decoder = {
     .p.max_lowres   = 3,
 };
 
-#define IPU_EXTRADATA_SIZE 3 + (2 + 64) + (2 + 64)
+#define IPU_EXTRADATA_SIZE 3 + (2 + 64) + (2 + 64) + 4 + 4
 #define IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET 3
 #define IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET 3 + (2 + 64)
+#define IPU_EXTRADATA_FRAME_BLOCKS_OFFSET 3 + (2 + 64) + (2 + 64)
+#define IPU_EXTRADATA_PREV_FRAME_BLOCKS_OFFSET 3 + (2 + 64) + (2 + 64) + 4
 
 // (todo) come up with "control"/"command"-like listing extradata system for our IPU codec.
 // this is to better simulate PS2 IPU processing. (getting closer...)

@@ -87,6 +87,7 @@ typedef struct SquarePS2FMVDATSZIPUContext
 {
     unsigned long int frame_size;
     unsigned long int frame_blocks;
+    unsigned long int prev_blocks;
     //
     int prev_x;
     int prev_y;
@@ -774,9 +775,11 @@ static unsigned char datv1_nonintra_quant_matrix[64] = {
     16, 16, 16, 16, 16, 16, 16, 16
 };
 
-#define IPU_EXTRADATA_SIZE 3 + (2 + 64) + (2 + 64)
+#define IPU_EXTRADATA_SIZE 3 + (2 + 64) + (2 + 64) + 4 + 4
 #define IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET 3
 #define IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET 3 + (2 + 64)
+#define IPU_EXTRADATA_FRAME_BLOCKS_OFFSET 3 + (2 + 64) + (2 + 64)
+#define IPU_EXTRADATA_PREV_FRAME_BLOCKS_OFFSET 3 + (2 + 64) + (2 + 64) + 4
 
 static int read_header(AVFormatContext *s)
 {
@@ -988,10 +991,10 @@ static int square_ps2fmv_read_iq_from_sz(AVFormatContext *s)
             avpriv_set_pts_info(st, 64, 1, 25);
             ps2fmv->video_stream_index = st->index;
 
-            if ((ret = ff_alloc_extradata(st->codecpar, 3 + 64 + 64)) < 0)
+            if ((ret = ff_alloc_extradata(st->codecpar, IPU_EXTRADATA_SIZE)) < 0)
                 return ret;
 
-            if (st->codecpar->extradata_size != (3 + 64 + 64))
+            if (st->codecpar->extradata_size != IPU_EXTRADATA_SIZE)
                 return AVERROR_INVALIDDATA;
 
             AV_WB8(st->codecpar->extradata, 1);
@@ -1050,6 +1053,7 @@ static int square_ps2fmv_read_sz_packet(AVFormatContext *s, AVPacket *pkt)
         dat_sz->pkt_pos += 16;
 
         if (dat_sz->pkt_i == 0) {
+            ipu->prev_blocks = ipu->frame_blocks;
             ipu->prev_x = ipu->x;
             ipu->prev_y = ipu->y;
 
@@ -1080,19 +1084,11 @@ static int square_ps2fmv_read_sz_packet(AVFormatContext *s, AVPacket *pkt)
                 avpriv_set_pts_info(st, 64, 1, 25);
                 ps2fmv->video_stream_index = st->index;
 
-                #if 0
-                if ((ret = ff_alloc_extradata(st->codecpar, 2 + 64 + 64 + sizeof(int))) < 0)
+                if ((ret = ff_alloc_extradata(st->codecpar, IPU_EXTRADATA_SIZE) < 0))
                     return ret;
 
-                if (st->codecpar->extradata_size != (2 + 64 + 64  + sizeof(int)))
+                if (st->codecpar->extradata_size != IPU_EXTRADATA_SIZE)
                     return AVERROR_INVALIDDATA;
-                #else
-                if ((ret = ff_alloc_extradata(st->codecpar, 3)) < 0)
-                    return ret;
-
-                if (st->codecpar->extradata_size != 3)
-                    return AVERROR_INVALIDDATA;
-                #endif
 
                 AV_WB8(st->codecpar->extradata, 1);
                 AV_WB8(st->codecpar->extradata+1, 0);
@@ -1110,9 +1106,9 @@ static int square_ps2fmv_read_sz_packet(AVFormatContext *s, AVPacket *pkt)
                     dat_sz->frame_res_set      = 1;
                 }
             }
-            #if 0
-            AV_WB32(st->codecpar->extradata+(2+64+64), ipu->frame_blocks);
-            #endif
+            AV_WB32(st->codecpar->extradata+IPU_EXTRADATA_FRAME_BLOCKS_OFFSET, ipu->frame_blocks);
+            if (ipu->prev_blocks)
+                AV_WB32(st->codecpar->extradata+IPU_EXTRADATA_PREV_FRAME_BLOCKS_OFFSET, ipu->prev_blocks);
 
             ret = av_get_packet(dat_sz->dat, pkt, ipu->frame_size);
             if (ret < 0)
