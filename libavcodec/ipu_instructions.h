@@ -5,6 +5,12 @@
 #include "packet_internal.h"
 #include "mpeg12dec_export.h"
 
+typedef struct IPUClassInfo {
+    int class_size;
+    int name_size;
+    char *name;
+} IPUClassInfo;
+
 /**
  * IPUBlockCommand
  */
@@ -203,7 +209,9 @@ typedef struct IPUInstructionQueueContext {
  * IPUInstructionQueueContext
  */
 typedef struct IPUInstructionQueueContext {
+    IPUClassInfo name;
     int in_execution;
+    int execute_on_the_fly;
     IPUInstructionQueueType type;
     IPUInstructionQueueExecutionContext queue;
 } IPUInstructionQueueContext;
@@ -224,4 +232,28 @@ void ff_ipu_close_ipu_context(AVCodecContext *avctx);
 
 void ff_ipu_queue_ctrl_exec(AVPacket *avpkt, IPUControlRegister ctrl, int is_busy);
 
-#endif /* AVCODEC_IPU_H */
+/**
+ * Creates a named class descriptor around any given struct,
+ * based on their very names.
+ *
+ * The name itself will be allocated into the heap.
+ *
+ * @param avpkt The specified address of an AVPacket object, if any.
+ *
+ * @param class_name The specified address of a required class name.
+ *                   Required because the struct size will be registered into the class descriptor as well.
+ */
+void ff_ipu_struct_register_class_info(AVPacket *avpkt, const char *class_name);
+
+/**
+ * Clears out any and all instances of an existing struct object
+ * from however many existing packet side data entries that holds each respective struct per entry.
+ *
+ * Class descriptors are also fully cleared out,
+ * with the respective class name de-allocated as well.
+ *
+ * @param avpkt The specified address of an AVPacket object, if any.
+ */
+void ff_ipu_clear_existing_class_info(AVPacket *avpkt);
+
+#endif /* AVCODEC_IPU_INSTRUCTIONS_H */

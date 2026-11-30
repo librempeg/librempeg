@@ -1190,12 +1190,13 @@ static int read_packet(AVFormatContext *s, AVPacket *pkt)
             ff_ipu_queue_inst_exec_from_start(pkt, (IPUBlockCommand){ IPU_CMD_IDEC }, (IPUIBDECArguments){ 1, 0, 0, 0, 0 }, 0, 0, st->codecpar->width, st->codecpar->height, 1);
             #endif
 
-            uint8_t *ipu_queue_inst_args = av_packet_new_side_data(pkt, AV_PKT_DATA_NEW_EXTRADATA, sizeof(IPUInstructionQueueContext));
-            if (!ipu_queue_inst_args) {
+            uint8_t *ipu_inst_queue = av_packet_new_side_data(pkt, AV_PKT_DATA_NEW_EXTRADATA, sizeof(IPUInstructionQueueContext));
+            if (!ipu_inst_queue) {
                 av_log(s, AV_LOG_ERROR, "Failed to allocate IPU execution data.\n");
                 return AVERROR(ENOMEM);
             }
 
+            ff_ipu_struct_register_class_info(pkt, "IPUInstructionQueueContext");
             ff_ipu_queue_ctrl_exec(pkt, (IPUControlRegister){ 0, 0, 0, 1, 0, 0, 1, 1 }, 1);
 
             avio_seek(pb, *(next_block_offset), SEEK_SET);

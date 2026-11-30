@@ -3111,21 +3111,33 @@ static int ipu_decode_frame(AVCodecContext *avctx, AVFrame *frame,
     }
 
     #if 0
-    if (own_ipu_bytecode && ipu_exec_queue) {
+    if (own_ipu_bytecode && has_ipu_inst_queue) {
         ff_ipu_ctrl_byte_signal(m->avctx, has_ipu_ctrl_byte);
-        ff_ipu_iq_comms_signal(m->avctx, ipu_exec_queue);
+        ff_ipu_iq_comms_signal(m->avctx, has_ipu_inst_queue);
         if ((ret = ipu_decode_frame_with_iec(m->avctx, frame)) < 0)
             return ret;
     } else {
         if ((ret = ipu_decode_frame1(m->avctx, frame)) < 0)
             return ret;
     }
+    #else
+    if ((ret = ipu_decode_frame1(m->avctx, frame)) < 0) {
+        /* (todo) is this excessive in some way?
+         * i mean, leaving allocated side data behind with dangling pointers that will never be used beyond this point is actually quite dangerous,
+         * but i don't think i have any other option here. */
+        ff_ipu_clear_existing_class_info(avpkt);
+        return ret;
+    }
     #endif
 
-    if ((ret = ipu_decode_frame1(m->avctx, frame)) < 0)
-        return ret;
-
     *got_frame = 1;
+
+    #if 0
+    /* (todo) is this excessive in some way?
+     * i mean, leaving allocated side data behind with dangling pointers that will never be used beyond this point is actually quite dangerous,
+     * but i don't think i have any other option here. */
+    ff_ipu_clear_existing_class_info(avpkt);
+    #endif
 
     return avpkt->size;
 }
@@ -3180,7 +3192,7 @@ const FFCodec ff_ipu_decoder = {
     .p.id           = AV_CODEC_ID_IPU,
     .priv_data_size = sizeof(IPUContext),
     .init           = ipu_decode_init,
-    .close          = ipu_decode_end,
     FF_CODEC_DECODE_CB(ipu_decode_frame),
+    .close          = ipu_decode_end,
     .p.capabilities = AV_CODEC_CAP_DR1,
 };
