@@ -53,6 +53,14 @@ fate-mov-vpcc-reserved-color-tags: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -v erro
     -show_entries stream=color_primaries,color_transfer,color_space -of default=nw=1 \
     $(TARGET_SAMPLES)/mov/vpcc-reserved-color-tags.mp4
 
+FATE_MOV-$(call DEMDEC, MOV, RAWVIDEO) += fate-mov-uncv-rgb24
+fate-mov-uncv-rgb24: CMD = framecrc -i $(TARGET_SAMPLES)/mov/uncv-rgb24.mp4
+
+# Qclp with a version 0 sound description, no frame size stored;
+# 30 packets cross the first 25-packet chunk
+FATE_MOV-$(call DEMMUX, MOV, FRAMECRC, PIPE_PROTOCOL) += fate-mov-qclp-stsd-v0
+fate-mov-qclp-stsd-v0: CMD = framecrc -i $(TARGET_SAMPLES)/mov/clip43qt3-hi.mov -map 0:a -c copy -frames:a 30
+
 FATE_MOV_FFPROBE-$(CONFIG_MOV_DEMUXER) += fate-ffprobe-stream-entries-tmcd \
                                        fate-ffprobe-group-stream-entries-tmcd \
                                        fate-ffprobe-show-groups-tmcd
@@ -129,7 +137,7 @@ fate-mov-frag-overlap: CMD = framemd5 -i $(TARGET_SAMPLES)/mov/frag_overlap.mp4
 
 fate-mov-mp4-frag-flush: CMD = md5 -f lavfi -i color=blue,format=rgb24,trim=duration=0.04 -f lavfi -i anullsrc,aformat=s16,atrim=duration=2 -c:v png -c:a pcm_s16le -movflags +empty_moov+hybrid_fragmented -frag_duration 1000000 -frag_interleave 1 -bitexact -f mp4
 fate-mov-mp4-frag-flush: CMP = oneline
-fate-mov-mp4-frag-flush: REF = 46f748faa3b8b59ebeeb789bee75008a
+fate-mov-mp4-frag-flush: REF = 23006f7699c8ec31c680b7d40b09b7b5
 FATE_MOV_FFMPEG-$(call ALLYES, LAVFI_INDEV COLOR_FILTER FORMAT_FILTER TRIM_FILTER \
                                ANULLSRC_FILTER AFORMAT_FILTER ATRIM_FILTER        \
                                WRAPPED_AVFRAME_DECODER PCM_S16LE_DECODER PCM_S16BE_DECODER \
@@ -183,7 +191,7 @@ fate-mov-dovi-hvce-mp4-read: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -show_entries
 
 fate-mov-gpmf-remux: CMD = md5 -i $(TARGET_SAMPLES)/mov/fake-gp-media-with-real-gpmf.mp4 -map 0 -c copy -fflags +bitexact -f mp4
 fate-mov-gpmf-remux: CMP = oneline
-fate-mov-gpmf-remux: REF = e919915c5cd22c849e2aba281ddaf0c8
+fate-mov-gpmf-remux: REF = 79393b0ea470997c2a33984188b0b415
 
 fate-mov-guess-delay-1: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -show_entries stream=has_b_frames -select_streams v $(TARGET_SAMPLES)/h264/h264_3bf_nopyramid_nobsrestriction.mp4
 fate-mov-guess-delay-2: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -show_entries stream=has_b_frames -select_streams v $(TARGET_SAMPLES)/h264/h264_3bf_pyramid_nobsrestriction.mp4
@@ -259,11 +267,29 @@ $(eval $(call FATE_MOV_CENC_TEST,h264_iso,H264,matroska,MATROSKA,h264/dts_5frame
 $(eval $(call FATE_MOV_CENC_TEST,hevc,HEVC,hevc,HEVC,hevc-conformance/ipcm_A_NEC_3.bit))
 $(eval $(call FATE_MOV_CENC_TEST,hevc_iso,HEVC,mov,MOV,hevc/extradata-reload-multi-stsd.mov))
 
+# Two encrypted tracks sharing each moof.
+FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, MP4 MOV, AAC_DECODER) += fate-mov-aac-cenc-frag-2tracks
+fate-mov-aac-cenc-frag-2tracks: CMD = transcode mp4 $(TARGET_SAMPLES)/aac/al04_44.mp4 mp4 \
+  "-map 0:a -map 0:a -t 0.2 -c:a copy -movflags +empty_moov -frag_duration 50000 -encryption_scheme cenc-aes-ctr -encryption_key 00112233445566778899aabbccddeeff -encryption_kid 00112233445566778899aabbccddeeff" \
+  "-map 0:a -c copy" "" "" "-decryption_key 00112233445566778899aabbccddeeff"
+
+# The empty moov written by delay_moov must not count the buffered audio.
+FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, PCM_S16LE_DECODER PCM_S16LE_ENCODER WAV_DEMUXER MOV_MUXER MOV_DEMUXER FRAMECRC_MUXER FILE_PROTOCOL PIPE_PROTOCOL) += fate-mov-pcm-delay-moov
+fate-mov-pcm-delay-moov: tests/data/asynth-44100-2.wav
+fate-mov-pcm-delay-moov: CMD = transcode wav $(TARGET_PATH)/tests/data/asynth-44100-2.wav mov \
+  "-t 0.05 -c:a pcm_s16le -movflags +delay_moov -frag_duration 25000" "-c:a copy" "-show_entries stream=duration_ts,nb_frames"
+
 # avif muxing - still image with 1 item.
 FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, AVIF OBU, AV1_DECODER AV1_PARSER) \
                            += fate-mov-avif-mux-still-image-1-item
 fate-mov-avif-mux-still-image-1-item: CMD = stream_remux obu $(TARGET_SAMPLES)/av1/still_picture_rgb.obu "" avif \
   "" "-c:v av1" "-c:v copy"
+
+# Loop a color tile and its alpha tile to exercise animated AVIF track headers.
+FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, AVIF MOV, AV1_DECODER AV1_PARSER) \
+                           += fate-mov-avif-mux-animated-alpha
+fate-mov-avif-mux-animated-alpha: CMD = stream_remux mov $(TARGET_SAMPLES)/avif/gain_map_alpha_grid.avif \
+  "-c:v av1 -stream_loop 1" avif "-map 0:0 -map 0:12" "-c:v av1" "-map 0 -c:v copy"
 
 # avif demuxing - still image with 1 item.
 FATE_MOV_FFMPEG_SAMPLES-$(call FRAMECRC, MOV, AV1, AV1_PARSER) \
@@ -275,11 +301,21 @@ FATE_MOV_FFMPEG_SAMPLES-$(call FRAMECRC, MOV, AV1, AV1_PARSER) \
                            += fate-mov-avif-demux-still-image-multiple-items
 fate-mov-avif-demux-still-image-multiple-items: CMD = framecrc -c:v av1 -i $(TARGET_SAMPLES)/avif/still_image_exif.avif -c:v copy
 
+# avif demuxing - still image with a single item described by multiple extents.
+FATE_MOV_FFMPEG_SAMPLES-$(call FRAMECRC, MOV, AV1, AV1_PARSER) \
+                           += fate-mov-avif-demux-still-image-multiple-extents
+fate-mov-avif-demux-still-image-multiple-extents: CMD = framecrc -c:v av1 -i $(TARGET_SAMPLES)/avif/still_image_multiple_extents.avif -c:v copy
+
 # avif demuxing - still image with multiple items forming two grids (color + alpha), which themselves are handled as an Alpha derived image
 FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call FRAMECRC, MOV, AV1, AV1_PARSER) \
                            += fate-mov-avif-demux-still-image-alpha-grid
 fate-mov-avif-demux-still-image-alpha-grid: CMD = stream_demux mov $(TARGET_SAMPLES)/avif/gain_map_alpha_grid.avif "-c:v av1" "-c:v copy -map 0:g:0 -map 0:g:1" \
   "-of compact -show_entries stream_group=index,id,nb_streams,type:stream_group_components:stream_group_disposition:stream_group_tags:stream_group_side_data:stream_group_stream=index,id:stream_group_stream_disposition:stream_group_stream_side_data_list"
+
+# avif item with extents across two mdat boxes, read through the root-parsing path.
+FATE_MOV_FFMPEG_SAMPLES-$(call FRAMECRC, MOV, AV1, AV1_PARSER) \
+                           += fate-mov-avif-demux-item-two-mdats
+fate-mov-avif-demux-item-two-mdats: CMD = framecrc -fflags +ignidx -c:v av1 -i $(TARGET_SAMPLES)/mov/mixed_two_mdats.mp4 -map 0:1 -c:v copy
 
 # heic demuxing - still image with 1 item.
 FATE_MOV_FFMPEG_SAMPLES-$(call FRAMECRC, MOV, HEVC, HEVC_PARSER) \
@@ -352,14 +388,34 @@ FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, MP4 MOV, H264_PARSER) \
                           += fate-mov-mp4-multiple-stsd-muxing
 fate-mov-mp4-multiple-stsd-muxing: CMD = transcode mov $(TARGET_SAMPLES)/h264/extradata-reload-multi-stsd.mov mp4 "-c:v copy" "-c:v copy"
 
+# ALAC config stored in the wave atom without an atom header
+FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, MP4 MOV, ALAC_DECODER) += fate-mov-alac-bare-wave-remux
+fate-mov-alac-bare-wave-remux: CMD = transcode mov $(TARGET_SAMPLES)/mov/01snd09.mov mp4 "-c copy -frames:a 1" "-c copy"
+
 FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, MP4 MOV, AAC_PARSER) \
                           += fate-mov-mp4-edst-remainder
 fate-mov-mp4-edst-remainder: CMD = stream_remux mov $(TARGET_SAMPLES)/audiomatch/tones_fdkaac_44100_stereo_aac_lc.m4a "" mp4 "" "" "-c:a copy"
 
-# A colr box can carry reserved colour values; they must not reach the stream
-FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call REMUX, MOV, QTRLE_DECODER) += fate-mov-colr-reserved-color-tags
-fate-mov-colr-reserved-color-tags: CMD = stream_remux mov $(TARGET_SAMPLES)/qtrle/aletrek-rle.mov "" mov \
+# QDMC configuration must be written back in a wave atom
+FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, MOV) += fate-mov-qdmc-remux
+fate-mov-qdmc-remux: CMD = transcode mov $(TARGET_SAMPLES)/qdmc/rumcoke.mov mov "-c copy -t 0.4" "-c copy"
+
+# Reserved colour values must not be written to colr
+FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call REMUX, MP4 MOV, H264_PARSER H264_DECODER) += fate-mov-colr-reserved-color-tags
+fate-mov-colr-reserved-color-tags: CMD = stream_remux mov $(TARGET_SAMPLES)/mov/test_iibbibb.mp4 "" mp4 \
     "-map 0:v -frames:v 1 -color_primaries 3 -color_trc 3 -colorspace 3" "" "-c:v copy" \
+    "-select_streams v -show_entries stream=color_primaries,color_transfer,color_space -of default=nw=1"
+
+# nclc signals gamma 2.8 as an unspecified transfer with a gama atom
+FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call REMUX, MOV, H264_PARSER H264_DECODER) += fate-mov-gama-color-trc
+fate-mov-gama-color-trc: CMD = stream_remux mov $(TARGET_SAMPLES)/mov/test_iibbibb.mp4 "" mov \
+    "-map 0:v -frames:v 1 -color_primaries smpte170m -color_trc gamma28 -colorspace smpte170m" "" "-c:v copy" \
+    "-select_streams v -show_entries stream=color_primaries,color_transfer,color_space -of default=nw=1"
+
+# without colr, gamma 2.2 is still signaled with a gama atom
+FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call REMUX, MOV, H264_PARSER H264_DECODER) += fate-mov-gama-only-color-trc
+fate-mov-gama-only-color-trc: CMD = stream_remux mov $(TARGET_SAMPLES)/mov/test_iibbibb.mp4 "" mov \
+    "-map 0:v -frames:v 1 -color_trc gamma22" "" "-c:v copy" \
     "-select_streams v -show_entries stream=color_primaries,color_transfer,color_space -of default=nw=1"
 
 # format-level branding: major_brand, minor_version, compatible_brands should be deleted on re-encode
@@ -384,6 +440,21 @@ fate-mov-mp4-mpegh-5_1_4: CMD = stream_demux mp4 $(TARGET_SAMPLES)/mov/mpegh_lay
 
 FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call REMUX, MP4 MOV) += fate-mov-mp4-mpegh-5_1_4-copy
 fate-mov-mp4-mpegh-5_1_4-copy: CMD = stream_remux mp4 $(TARGET_SAMPLES)/mov/mpegh_layout16.mp4 "" mp4 "" "" "-c:a copy" "-show_entries stream=profile,level,codec_tag_string"
+
+# The 1080-line DV bitstream does not signal progressive frames: keep dvh2.
+FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call ALLYES, FFMPEG FFPROBE MOV_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-mov-dv-tag-copy-1080p25
+fate-mov-dv-tag-copy-1080p25: CMD = run_with_temp \
+    "$(FFMPEG) -nostdin -v error -i $(TARGET_SAMPLES)/dv/dvcprohd_1080p25.mov -map 0:v -write_tmcd 0 -c copy -f mov -y" \
+    "ffprobe$(PROGSSUF)$(EXESUF) -v error -bitexact -show_data_hash CRC32 \
+    -show_entries packet=size,data_hash:stream=codec_tag_string -of compact=p=0" mov
+
+# The first packet must correct the provisional 60 Hz tag before the moov.
+FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call ALLYES, FFMPEG FFPROBE MOV_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-mov-dv-tag-delay-720p50
+fate-mov-dv-tag-delay-720p50: CMD = run_with_temp \
+    "$(FFMPEG) -nostdin -v error -nofind_stream_info -i $(TARGET_SAMPLES)/dv/dvcprohd_720p50.mov \
+    -map 0:v -write_tmcd 0 -c copy -tag:v dvhp -movflags +delay_moov -f mov -y" \
+    "ffprobe$(PROGSSUF)$(EXESUF) -v error -bitexact -show_data_hash CRC32 \
+    -show_entries packet=size,data_hash:stream=codec_tag_string -of compact=p=0" mov
 
 FATE_SAMPLES_FFMPEG_FFPROBE += $(FATE_MOV_FFMPEG_FFPROBE_SAMPLES-yes)
 FATE_SAMPLES_FFMPEG += $(FATE_MOV_FFMPEG_SAMPLES-yes)
@@ -416,7 +487,7 @@ fate-mov-vfr: CMD = md5 -filter_complex testsrc=size=2x2:duration=1,setpts=N*N:s
 FATE_MOV_FFMPEG-$(call TRANSCODE, DFPWM, MOV, LAVFI_INDEV SINE_FILTER ATRIM_FILTER PCM_S16LE_DECODER ARESAMPLE_FILTER) += fate-mov-dfpwm-last-packet
 fate-mov-dfpwm-last-packet: CMD = transcode lavfi "sine=r=48000,atrim=end_sample=85" mov "-auto_conversion_filters -c:a dfpwm -movie_timescale 48000" "-c copy"
 fate-mov-vfr: CMP = oneline
-fate-mov-vfr: REF = 1558b4a9398d8635783c93f84eb5a60d
+fate-mov-vfr: REF = 54167f70fb0c2d164587b6af1aad9623
 
 # The QuickTime user data list has to carry the composer atom the demuxer
 # already reads: without it a mov to mov remux dropped the tag.
@@ -425,6 +496,74 @@ fate-mov-composer-metadata: tests/data/asynth-44100-2.wav
 fate-mov-composer-metadata: CMD = transcode wav ./tests/data/asynth-44100-2.wav mov \
     "-af aresample -c:a pcm_s16le -t 0.05 -metadata composer=Bach" \
     "-af aresample -c:a pcm_s16le" "-show_entries format_tags"
+
+# 3GPP loci location: ties rounded to even, the altitude clipped to its
+# 16.16 range, and a missing altitude written as zero.
+FATE_MOV_FFMPEG_FFPROBE-$(call TRANSCODE, PCM_S16LE, MP4 MOV, WAV_DEMUXER ARESAMPLE_FILTER) \
+                       += fate-mov-mp4-loci fate-mov-mp4-loci-no-altitude
+fate-mov-mp4-loci fate-mov-mp4-loci-no-altitude: tests/data/asynth-44100-2.wav
+fate-mov-mp4-loci: CMD = transcode wav ./tests/data/asynth-44100-2.wav mp4 \
+    "-af aresample -c:a pcm_s16le -t 0.05 -metadata location=+00.03125-000.15625+32767.999999/Place" \
+    "-af aresample -c:a pcm_s16le" "-show_entries format_tags=location"
+fate-mov-mp4-loci-no-altitude: CMD = transcode wav ./tests/data/asynth-44100-2.wav mp4 \
+    "-af aresample -c:a pcm_s16le -t 0.05 -metadata location=-33.8568+151.2153/" \
+    "-af aresample -c:a pcm_s16le" "-show_entries format_tags=location"
+
+# The 3GPP TS 26.244 user data boxes have to be read back with their languages.
+FATE_MOV_FFMPEG_FFPROBE-$(call TRANSCODE, MPEG4, TGP MOV, LAVFI_INDEV COLOR_FILTER WRAPPED_AVFRAME_DECODER) += fate-mov-3gp-udta-metadata
+fate-mov-3gp-udta-metadata: CMD = transcode lavfi "color=s=32x32:r=1:d=1" 3gp \
+    "-c:v mpeg4 -metadata title=Title -metadata artist=Artist -metadata author=Author \
+     -metadata genre=Genre -metadata comment=Comment -metadata album=Album -metadata track=7 \
+     -metadata copyright=Copyright -metadata date=2024 \
+     -metadata title-eng=Title -metadata artist-eng=Artist -metadata author-eng=Author \
+     -metadata genre-eng=Genre -metadata comment-eng=Comment -metadata album-eng=Album \
+     -metadata copyright-eng=Copyright" \
+    "-c copy" "-show_entries format_tags"
+
+# yuv2 defaults to full range BT.601; a colr matrix or a decoder option still takes precedence.
+MOV_YUV2_FILTERS = COLOR FORMAT SCALE
+FATE_MOV_FFMPEG_FFPROBE-$(call FILTERDEMDECENCMUX, $(MOV_YUV2_FILTERS), MOV, RAWVIDEO, RAWVIDEO, MOV) \
+    += fate-mov-yuv2-color-default fate-mov-yuv2-color-range
+FATE_MOV_FFMPEG_FFPROBE-$(call FILTERDEMDECENCMUX, $(MOV_YUV2_FILTERS) SETPARAMS, MOV, RAWVIDEO, RAWVIDEO, MOV) \
+    += fate-mov-yuv2-color-colr
+
+MOV_YUV2_SRC = color=c=black:s=32x32:r=1:d=1,format=yuv422p
+MOV_YUV2_COLR_SRC = $(MOV_YUV2_SRC),setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709
+MOV_YUV2_GEN = $(FFMPEG) -nostdin -v error -filter_complex $(1) \
+    -pix_fmt yuyv422 -color_range pc -c:v rawvideo -tag:v yuv2 \
+    -threads 1 -flags +bitexact -fflags +bitexact -f mov -y
+MOV_YUV2_PROBE = ffprobe$(PROGSSUF)$(EXESUF) -v error -bitexact \
+    -show_entries frame=color_range,color_space -of default=nw=1
+
+fate-mov-yuv2-color-default: CMD = run_with_temp \
+    "$(call MOV_YUV2_GEN,$(MOV_YUV2_SRC))" "$(MOV_YUV2_PROBE)" mov
+fate-mov-yuv2-color-colr: CMD = run_with_temp \
+    "$(call MOV_YUV2_GEN,$(MOV_YUV2_COLR_SRC))" "$(MOV_YUV2_PROBE)" mov
+fate-mov-yuv2-color-range: CMD = run_with_temp \
+    "$(call MOV_YUV2_GEN,$(MOV_YUV2_SRC))" "$(MOV_YUV2_PROBE) -color_range tv" mov
+
+# The numeric QuickTime keys keep their type through a remux, a non-number
+# stays a string.
+FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, COLOR_FILTER MPEG4_ENCODER MOV_MUXER \
+                                      MOV_DEMUXER FRAMECRC_MUXER         \
+                                      FILE_PROTOCOL PIPE_PROTOCOL)       \
+                                      += fate-mov-mdta-numeric
+tests/data/mov-mdta-numeric.mov: TAG = GEN
+tests/data/mov-mdta-numeric.mov: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data
+	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin -v error \
+	    -filter_complex color=c=black:s=2x2:r=1 -frames:v 1 -c:v mpeg4 -threads 1 \
+	    -flags +bitexact -fflags +bitexact -movflags use_metadata_tags \
+	    -metadata com.apple.quicktime.full-frame-rate-playback-intent=1 \
+	    -metadata com.apple.quicktime.live-photo.auto=1 \
+	    -metadata com.apple.quicktime.live-photo.vitality-score=0.918638 \
+	    -metadata com.apple.quicktime.live-photo.vitality-scoring-version=4294967296 \
+	    -metadata com.apple.quicktime.location.role=north \
+	    -metadata com.apple.quicktime.rating.user=-0 \
+	    -f mov $(TARGET_PATH)/$@ -y
+
+fate-mov-mdta-numeric: tests/data/mov-mdta-numeric.mov
+fate-mov-mdta-numeric: CMD = stream_remux mov tests/data/mov-mdta-numeric.mov "" \
+    mov "-map 0 -movflags use_metadata_tags" "" "-c copy" "-show_entries format_tags"
 
 FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, COLOR_FILTER SETPTS_FILTER MPEG4_ENCODER \
                                       MOV_MUXER MOV_DEMUXER FILE_PROTOCOL)      \
@@ -459,6 +598,75 @@ fate-mov-trun-zero-sample-size: CMD = run_with_patched_temp \
     "ffprobe$(PROGSSUF)$(EXESUF) -fflags +noparse+nofillin -show_packets \
     -show_entries packet=pts,dts,duration,size,pos -print_format compact \
     -select_streams v -v 0" mp4 927 "\\0000\\0000\\0000\\0000"
+
+# Version 0 composition offsets are unsigned: an offset of 2^31 is accepted.
+FATE_MOV_FFMPEG-$(call ALLYES, COLOR_FILTER MPEG4_ENCODER MP4_MUXER FILE_PROTOCOL) \
+                += fate-mov-mp4-ctts-v0-boundary
+fate-mov-mp4-ctts-v0-boundary: CMD = md5 -filter_complex color=s=2x2:r=1:d=4 \
+    -c:v mpeg4 -g 12 -bf 1 -q:v 2 -threads 1 -flags +bitexact -fflags +bitexact \
+    -video_track_timescale 1073741824 -f mp4
+
+MOV_NOELST_VIDEO_DELAY_COMPONENTS = COLOR_FILTER SETPTS_FILTER SINE_FILTER \
+                                    MPEG4_ENCODER PCM_S16LE_ENCODER \
+                                    MP4_MUXER FILE_PROTOCOL
+
+MOV_NOELST_VIDEO_DELAY_FILTER = color=s=2x2:r=24:d=1,setpts=PTS+0.5/TB[v];sine=r=8000:d=1[a]
+
+MOV_NOELST_VIDEO_DELAY = -map [v] -map [a] -fps_mode passthrough \
+    -c:v mpeg4 -g 12 -bf 2 -q:v 2 -threads 1 -c:a pcm_s16le \
+    -flags +bitexact -fflags +bitexact \
+    -use_editlist 0 -movflags +negative_cts_offsets -f mp4
+
+FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, $(MOV_NOELST_VIDEO_DELAY_COMPONENTS) MOV_DEMUXER) \
+                                    += fate-mov-mp4-noelst-video-delay
+
+# Without edit lists, video starting 0.5 s after the audio keeps its delay in
+# the composition offsets, and the durations cover the delayed last frame.
+fate-mov-mp4-noelst-video-delay: CMD = run_with_temp \
+    "$(FFMPEG) -nostdin -v error -filter_complex $(MOV_NOELST_VIDEO_DELAY_FILTER) $(MOV_NOELST_VIDEO_DELAY) -y" \
+    "ffprobe$(PROGSSUF)$(EXESUF) -show_entries format=duration:stream=index,start_time:packet=stream_index,pts,dts \
+    -print_format compact -v 0" mp4
+
+# Include container headers: the MOV demuxer caps stream duration to the
+# stts duration, so the packet probe above cannot check the mdhd extension.
+FATE_MOV_FFMPEG-$(call ALLYES, $(MOV_NOELST_VIDEO_DELAY_COMPONENTS)) \
+                += fate-mov-mp4-noelst-video-delay-md5
+fate-mov-mp4-noelst-video-delay-md5: CMD = md5 -filter_complex "$(MOV_NOELST_VIDEO_DELAY_FILTER)" $(MOV_NOELST_VIDEO_DELAY)
+
+FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, COLOR_FILTER SETPTS_FILTER SINE_FILTER \
+                                      ASETPTS_FILTER ARESAMPLE_FILTER MPEG4_ENCODER \
+                                      AAC_ENCODER \
+                                      MP4_MUXER MOV_DEMUXER FILE_PROTOCOL)      \
+                                      += fate-mov-mp4-noelst-common-origin
+
+# Video and AAC audio sharing a negative origin start together: the audio
+# priming does not make the video look delayed.
+fate-mov-mp4-noelst-common-origin: CMD = run_with_temp \
+    "$(FFMPEG) -nostdin -v error \
+    -filter_complex color=s=2x2:r=24:d=1,setpts=PTS-1/TB[v];sine=r=8000:d=1,asetpts=PTS-1/TB[a] \
+    -map [v] -map [a] -fps_mode passthrough \
+    -c:v mpeg4 -g 12 -bf 2 -q:v 2 -threads 1 -c:a aac \
+    -flags +bitexact -fflags +bitexact \
+    -use_editlist 0 -movflags +negative_cts_offsets -f mp4 -y" \
+    "ffprobe$(PROGSSUF)$(EXESUF) -show_entries stream=index,start_time:packet=stream_index,pts,dts \
+    -print_format compact -v 0" mp4
+
+FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, COLOR_FILTER SETTB_FILTER SETPTS_FILTER \
+                                      SINE_FILTER MPEG4_ENCODER PCM_S16LE_ENCODER \
+                                      MP4_MUXER MOV_DEMUXER FILE_PROTOCOL)      \
+                                      += fate-mov-mp4-noelst-frag-delay
+
+# Fragmented output keeps no start delay: reordering at a 1e9 timescale would
+# overflow the 32-bit offsets once the first fragment is written.
+fate-mov-mp4-noelst-frag-delay: CMD = run_with_temp \
+    "$(FFMPEG) -nostdin -v error \
+    -filter_complex color=s=2x2:r=1:d=5,settb=1/1000,setpts=PTS+0.5/TB[v];sine=r=8000:d=5[a] \
+    -map [v] -map [a] -fps_mode passthrough \
+    -c:v mpeg4 -g 12 -bf 2 -q:v 2 -threads 1 -c:a pcm_s16le \
+    -flags +bitexact -fflags +bitexact -video_track_timescale 1000000000 \
+    -use_editlist 0 -movflags +negative_cts_offsets -frag_duration 1000000 -f mp4 -y" \
+    "ffprobe$(PROGSSUF)$(EXESUF) -select_streams v -show_entries stream=start_time:packet=pts,dts \
+    -print_format compact -v 0" mp4
 
 FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, LAVFI_INDEV ANULLSRC_FILTER AFORMAT_FILTER \
                                       PCM_S16$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER \
@@ -621,6 +829,41 @@ tests/data/chpl-utf8.ffmeta: $(SRC_PATH)/tests/chpl-utf8.ffmeta | tests/data
 fate-mov-chpl-utf8: tests/data/chpl-utf8.ffmeta
 FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, COLOR_FILTER MPEG4_ENCODER FFMETADATA_DEMUXER TGP_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-mov-chpl-utf8
 fate-mov-chpl-utf8: CMD = run_with_temp "$(FFMPEG) -nostdin -v error -filter_complex color=c=black:s=2x2:r=1 -f ffmetadata -i $(TARGET_PATH)/tests/data/chpl-utf8.ffmeta -map_chapters 0 -frames:v 1 -c:v mpeg4 -threads 1 -flags +bitexact -fflags +bitexact -f 3gp -y" "ffprobe$(PROGSSUF)$(EXESUF) -loglevel error -bitexact -show_chapters" 3gp
+
+# WAV groups several ADPCM blocks in a packet and does not set frame_size;
+# the last packet of an encoded MOV is shorter than its block.
+MOV_ADPCM_SRC = $(foreach C, adpcm_ms adpcm_ima_wav, tests/data/mov-$(C).wav tests/data/mov-$(C).mov)
+$(MOV_ADPCM_SRC): TAG = GEN
+$(MOV_ADPCM_SRC): ffmpeg$(PROGSSUF)$(EXESUF) tests/data/asynth-44100-2.wav | tests/data
+	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin -v error -fflags +bitexact -i $(TARGET_PATH)/tests/data/asynth-44100-2.wav -t 0.1 -c:a $(patsubst mov-%,%,$(basename $(@F))) -flags +bitexact -fflags +bitexact -y $(TARGET_PATH)/$@
+
+FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, ADPCM_MS_ENCODER ADPCM_MS_DECODER PCM_S16LE_DECODER PCM_S16LE_ENCODER WAV_MUXER WAV_DEMUXER MOV_MUXER MOV_DEMUXER FRAMECRC_MUXER FILE_PROTOCOL PIPE_PROTOCOL) += fate-mov-adpcm-ms-remux
+FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, ADPCM_IMA_WAV_ENCODER ADPCM_IMA_WAV_DECODER PCM_S16LE_DECODER PCM_S16LE_ENCODER ARESAMPLE_FILTER WAV_MUXER WAV_DEMUXER MOV_MUXER MOV_DEMUXER FRAMECRC_MUXER FILE_PROTOCOL PIPE_PROTOCOL) += fate-mov-adpcm-ima-wav-remux
+fate-mov-adpcm-ms-remux: tests/data/mov-adpcm_ms.wav
+fate-mov-adpcm-ms-remux: CMD = transcode wav $(TARGET_PATH)/tests/data/mov-adpcm_ms.wav mov "-c:a copy" "-c:a pcm_s16le" "-show_entries stream=codec_name,sample_rate,channels,duration_ts"
+fate-mov-adpcm-ima-wav-remux: tests/data/mov-adpcm_ima_wav.wav
+fate-mov-adpcm-ima-wav-remux: CMD = transcode wav $(TARGET_PATH)/tests/data/mov-adpcm_ima_wav.wav mov "-c:a copy" "-af aresample -c:a pcm_s16le" "-show_entries stream=codec_name,sample_rate,channels,duration_ts"
+
+# A single block with both a leading skip and a short duration.
+tests/data/mov-adpcm_ms-trim-both.mov: TAG = GEN
+tests/data/mov-adpcm_ms-trim-both.mov: ffmpeg$(PROGSSUF)$(EXESUF) tests/data/asynth-44100-1.wav | tests/data
+	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin -v error -i $(TARGET_PATH)/tests/data/asynth-44100-1.wav -c:a adpcm_ms -t 0.02 -movie_timescale 44100 -output_ts_offset -0.002268 -avoid_negative_ts disabled -use_editlist 1 -flags +bitexact -fflags +bitexact -y $(TARGET_PATH)/$@
+
+FATE_MOV_FFMPEG_FFPROBE-$(call REMUX, MOV, WAV_DEMUXER PCM_S16LE_DECODER ADPCM_MS_ENCODER) += fate-mov-adpcm-ms-mov-remux-trim-both
+fate-mov-adpcm-ms-mov-remux-trim-both: tests/data/mov-adpcm_ms-trim-both.mov
+fate-mov-adpcm-ms-mov-remux-trim-both: CMD = transcode mov $(TARGET_PATH)/tests/data/mov-adpcm_ms-trim-both.mov mov "-c:a copy -movie_timescale 44100 -use_editlist 1" "-c copy" "-show_entries stream=duration_ts"
+
+FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, ADPCM_MS_ENCODER ADPCM_MS_DECODER PCM_S16LE_DECODER PCM_S16LE_ENCODER WAV_DEMUXER MOV_MUXER MOV_DEMUXER FRAMECRC_MUXER FILE_PROTOCOL PIPE_PROTOCOL) += fate-mov-adpcm-ms-mov-remux
+FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, ADPCM_IMA_WAV_ENCODER ADPCM_IMA_WAV_DECODER PCM_S16LE_DECODER PCM_S16LE_ENCODER ARESAMPLE_FILTER WAV_DEMUXER MOV_MUXER MOV_DEMUXER FRAMECRC_MUXER FILE_PROTOCOL PIPE_PROTOCOL) += fate-mov-adpcm-ima-wav-mov-remux
+fate-mov-adpcm-ms-mov-remux: tests/data/mov-adpcm_ms.mov
+fate-mov-adpcm-ms-mov-remux: CMD = transcode mov $(TARGET_PATH)/tests/data/mov-adpcm_ms.mov mov "-c:a copy" "-c:a pcm_s16le" "-show_entries stream=codec_name,sample_rate,channels,duration_ts"
+fate-mov-adpcm-ima-wav-mov-remux: tests/data/mov-adpcm_ima_wav.mov
+fate-mov-adpcm-ima-wav-mov-remux: CMD = transcode mov $(TARGET_PATH)/tests/data/mov-adpcm_ima_wav.mov mov "-c:a copy" "-af aresample -c:a pcm_s16le" "-show_entries stream=codec_name,sample_rate,channels,duration_ts"
+
+FATE_MOV_FFMPEG_FFPROBE-$(call REMUX, MOV, WAV_DEMUXER PCM_S16LE_DECODER ADPCM_MS_ENCODER) += fate-mov-adpcm-ms-remux-delay-moov
+fate-mov-adpcm-ms-remux-delay-moov: tests/data/mov-adpcm_ms.mov
+fate-mov-adpcm-ms-remux-delay-moov: CMD = transcode mov $(TARGET_PATH)/tests/data/mov-adpcm_ms.mov mov \
+  "-c:a copy -movflags +delay_moov -frag_duration 25000" "-c:a copy" "-show_entries stream=duration_ts"
 
 FATE_FFMPEG += $(FATE_MOV_FFMPEG-yes)
 FATE_FFMPEG_FFPROBE += $(FATE_MOV_FFMPEG_FFPROBE-yes)

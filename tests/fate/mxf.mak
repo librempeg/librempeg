@@ -50,6 +50,10 @@ FATE_MXF_PROBE-$(call DEMDEC, MXF, PRORES PCM_S24LE) += fate-mxf-probe-applehdr1
 fate-mxf-probe-applehdr10: SRC = $(TARGET_SAMPLES)/mxf/Meridian-Apple_ProResProxy-HDR10.mxf
 fate-mxf-probe-applehdr10: CMD = run $(PROBE_FORMAT_STREAMS_COMMAND) -i "$(SRC)"
 
+# JPEG 2000 sub descriptor Rsiz, Xsiz and Ysiz from a codestream with a nonzero image origin
+FATE_MXF-$(call DEMMUX, IMAGE_J2K_PIPE, MXF, JPEG2000_DECODER) += fate-mxf-jpeg2000-siz
+fate-mxf-jpeg2000-siz: CMD = md5 -y -i $(TARGET_SAMPLES)/jpeg2000/itu-iso/codestreams_profile1/p1_01.j2k -c:v copy -fflags +bitexact -f mxf
+
 # Tests remuxing ProRes as well as writing mastering display metadata.
 FATE_MXF_FFMPEG_FFPROBE-$(call REMUX, MXF, PRORES_DECODER) += fate-mxf-remux-applehdr10
 fate-mxf-remux-applehdr10: CMD = transcode mxf $(TARGET_SAMPLES)/mxf/Meridian-Apple_ProResProxy-HDR10.mxf mxf "-map 0 -c copy" "-c copy -t 0.3" "-show_entries format_tags:stream_side_data_list:stream=index,codec_name,codec_tag:stream_tags"
@@ -61,11 +65,61 @@ fate-mxf-user-comments: CMD = md5 -y -i $(TARGET_SAMPLES)/mxf/Sony-00001.mxf -c 
 FATE_MXF_FFMPEG_FFPROBE-$(call REMUX, MXF_D10 MXF, DVVIDEO_DECODER SCALE_FILTER MPEG2VIDEO_ENCODER EXTRACT_EXTRADATA_BSF MPEGVIDEO_PARSER) += fate-mxf-d10-user-comments
 fate-mxf-d10-user-comments: CMD = transcode mxf $(TARGET_SAMPLES)/mxf/Avid-00005.mxf mxf_d10 "-c:v mpeg2video -b:v 30000k -minrate:v 30000k -maxrate:v 30000k -bufsize:v 30000k -rc_init_occupancy 30000k -vf scale=w=1280:h=720 -an -metadata comment_test=value -metadata company_name=FATE-company -metadata product_name=FATE-test -metadata product_version=3.14159 -store_user_comments 1" "-c copy -frames:v 5" "-show_entries format_tags"
 
+# Tests muxing sparse EIA-608 packets, each holding the byte pairs of several frames.
+FATE_MXF_FFMPEG_FFPROBE-$(call REMUX, MXF, LAVFI_INDEV TESTSRC2_FILTER MPEG2VIDEO_ENCODER SCC_DEMUXER EIA608_TO_SMPTE436M_BSF \
+                                                     WRAPPED_AVFRAME_DECODER MPEGVIDEO_PARSER EXTRACT_EXTRADATA_BSF) += fate-mxf-eia608-sparse
+fate-mxf-eia608-sparse: CMD = transcode lavfi testsrc2=r=30000/1001:d=4 mxf "-map 0:v -map 1:s -c:v mpeg2video -bf 2 -c:s copy" "-map 0 -c copy" "-show_entries format=duration" "-ss 59 -i $(TARGET_SAMPLES)/sub/witch.scc"
+
+# Same with video starting on an open GOP, whose first stored picture is not the first displayed.
+tests/data/fate/mxf-open-gop.mxf: TAG = GEN
+tests/data/fate/mxf-open-gop.mxf: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data/fate
+	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin -f lavfi -i testsrc2=r=30000/1001:d=2 \
+	-c:v mpeg2video -bf 2 -threads 1 -dct fastint -idct simple -flags +bitexact -fflags +bitexact -y $(TARGET_PATH)/$@ 2>/dev/null
+
+FATE_MXF_FFMPEG_FFPROBE-$(call REMUX, MXF, LAVFI_INDEV TESTSRC2_FILTER MPEG2VIDEO_ENCODER SCC_DEMUXER EIA608_TO_SMPTE436M_BSF \
+                                                     WRAPPED_AVFRAME_DECODER MPEG2VIDEO_DECODER MPEGVIDEO_PARSER EXTRACT_EXTRADATA_BSF) += fate-mxf-eia608-open-gop
+fate-mxf-eia608-open-gop: tests/data/fate/mxf-open-gop.mxf
+fate-mxf-eia608-open-gop: CMD = transcode mxf $(TARGET_PATH)/tests/data/fate/mxf-open-gop.mxf mxf "-map 0:v -map 1:s -c copy" "-map 0 -c copy" "-show_entries format=duration" "-ss 59 -i $(TARGET_SAMPLES)/sub/witch.scc" "" "-ss 0.4004"
+
 FATE_MXF-$(call DEMMUX, MXF, MXF_OPATOM, MPEGVIDEO_PARSER MPEG2VIDEO_DECODER) += fate-mxf-opatom-user-comments
 fate-mxf-opatom-user-comments: CMD = md5 -y -i $(TARGET_SAMPLES)/mxf/Sony-00001.mxf -an -vcodec copy -metadata "comment_test=value" -fflags +bitexact -f mxf_opatom
+
+# Tests remuxing DV into clip wrapped OPAtom.
+FATE_MXF-$(call REMUX, MXF_OPATOM MXF, DVVIDEO_DECODER) += fate-mxf-remux-opatom-dv25
+fate-mxf-remux-opatom-dv25: CMD = transcode mxf $(TARGET_SAMPLES)/mxf/Avid-00005.mxf mxf_opatom "-map 0:v -c copy" "-c copy"
 
 FATE_SAMPLES_FFMPEG += $(FATE_MXF-yes)
 FATE_SAMPLES_FFMPEG_FFPROBE += $(FATE_MXF_FFMPEG_FFPROBE-yes)
 FATE_SAMPLES_FFPROBE += $(FATE_MXF_PROBE-yes)
 
-fate-mxf: $(FATE_MXF-yes) $(FATE_MXF_PROBE-yes) $(FATE_MXF_FFMPEG_FFPROBE-yes)
+# Cross the 64 KiB IndexEntryArray limit, so that the index table is split.
+FATE_MXF_INDEX-$(call ENCMUX, MPEG2VIDEO, MXF_OPATOM, COLOR_FILTER FILE_PROTOCOL) += fate-mxf-opatom-index-segments
+fate-mxf-opatom-index-segments: CMD = md5 -filter_complex color=s=64x64:r=25 -frames:v 6000 -c:v mpeg2video -g 12 -bf 2 -threads 1 -dct fastint -flags +bitexact -fflags +bitexact -f mxf_opatom
+
+FATE_FFMPEG += $(FATE_MXF_INDEX-yes)
+
+# DV CBE with PCM alternating 1602 and 1601 samples at 30000/1001 and
+# 136, 492 and 2 byte ANC packets keeps a constant edit unit byte count.
+FATE_MXF_INDEX_FFPROBE-$(call REMUX, MXF, LAVFI_INDEV TESTSRC2_FILTER FORMAT_FILTER ANULLSRC_FILTER AFORMAT_FILTER DVVIDEO_ENCODER PCM_S24LE_ENCODER \
+                                          PCM_S32$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER PCM_RECHUNK_BSF WRAPPED_AVFRAME_DECODER \
+                                          MCC_DEMUXER) += fate-mxf-pcm-anc-cbe
+tests/data/mxf-anc.mcc: TAG = COPY
+tests/data/mxf-anc.mcc: $(SRC_PATH)/tests/mxf-anc.mcc | tests/data
+	$(M)cp $< $@
+
+fate-mxf-pcm-anc-cbe: tests/data/mxf-anc.mcc
+fate-mxf-pcm-anc-cbe: CMD = transcode lavfi "testsrc2=s=720x480:r=30000/1001:d=0.1001,format=yuv411p[out0];anullsrc=r=48000:cl=5.0:d=0.1001,aformat=s32[out1]" mxf "-map 0:v -map 0:a -map 1:d -c:v dvvideo -c:a pcm_s24le -c:d copy" "-map 0 -c copy" "-show_entries packet=stream_index,pos,size -of compact" "-eia608_extract 0 -f mcc -i $(TARGET_PATH)/tests/data/mxf-anc.mcc"
+
+# VBE with 27 channel s16 PCM at 30000/1001: the 1601 sample elements are padded
+# so the delta of the next track is constant, and the 1602 sample KLV, which ends
+# on the KAG, keeps its fill, ST 379-2 8.3.
+FATE_MXF_INDEX_FFPROBE-$(call REMUX, MXF, LAVFI_INDEV TESTSRC2_FILTER ANULLSRC_FILTER AFORMAT_FILTER ARESAMPLE_FILTER \
+                                          WRAPPED_AVFRAME_DECODER PCM_U8_DECODER PCM_S16LE_ENCODER PCM_RECHUNK_BSF MPEG2VIDEO_ENCODER \
+                                          MPEGVIDEO_PARSER EXTRACT_EXTRADATA_BSF) += fate-mxf-vbe-fill-audio
+fate-mxf-vbe-fill-audio: CMD = transcode lavfi "testsrc2=s=128x96:r=30000/1001[out0];anullsrc=r=48000:cl=27C,aformat=sample_fmts=u8[out1];anullsrc=r=48000:cl=mono,aformat=sample_fmts=u8[out2]" mxf "-map 0 -c:v mpeg2video -g 0 -q:v 29 -af aresample=osf=s16 -c:a pcm_s16le -t 0.1001" "-map 0 -c copy" "-show_entries packet=stream_index,pos,size -print_format compact"
+
+FATE_FFMPEG_FFPROBE += $(FATE_MXF_INDEX_FFPROBE-yes)
+
+fate-mxf: $(if $(CONFIG_FFMPEG),$(FATE_MXF-yes) $(FATE_MXF_INDEX-yes))
+fate-mxf: $(if $(CONFIG_FFPROBE),$(FATE_MXF_PROBE-yes))
+fate-mxf: $(if $(call ALLYES, FFMPEG FFPROBE),$(FATE_MXF_FFMPEG_FFPROBE-yes) $(FATE_MXF_INDEX_FFPROBE-yes))

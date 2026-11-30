@@ -323,6 +323,21 @@ static void check_inv_trans_adding(void)
             call_new(inv_trans_out1 + 24 + 8, 24, inv_trans_in1);
             if (memcmp(inv_trans_out0, inv_trans_out1, 10 * 24))
                 fail();
+
+            for (int sign = -1; sign <= 1; sign += 2) {
+                int dc = tests[k].width == 8 && tests[k].height == 8 ? 2000 :
+                         tests[k].width == 4 && tests[k].height == 4 ? 1000 :
+                                                                       1400;
+                memset(inv_trans_in0, 0, 8 * 8 * sizeof (int16_t));
+                memset(inv_trans_in1, 0, 8 * 8 * sizeof (int16_t));
+                inv_trans_in0[0] = inv_trans_in1[0] = sign * dc;
+                RANDOMIZE_BUFFER8(inv_trans_out, 10 * 24);
+                call_ref(inv_trans_out0 + 24 + 8, 24, inv_trans_in0);
+                call_new(inv_trans_out1 + 24 + 8, 24, inv_trans_in1);
+                if (memcmp(inv_trans_out0, inv_trans_out1, 10 * 24))
+                    fail();
+            }
+
             bench_new(inv_trans_out1 + 24 + 8, 24, inv_trans_in1);
             av_free(coeffs);
         }
@@ -483,7 +498,7 @@ static void check_mspel_pixels(void)
             for (unsigned dxy = 0; dxy < 16; ++dxy) {
                 if (!check_func(func[j][dxy], "vc1dsp.%s_mc%u%u_%u", tests[k].name, dxy & 3, dxy >> 2, blocksize))
                     continue;
-                declare_func_emms(AV_CPU_FLAG_MMX, void, uint8_t *, const uint8_t*, ptrdiff_t, int);
+                declare_func(void, uint8_t *, const uint8_t*, ptrdiff_t, int);
                 size_t dst_offset = (rnd() % (MAX_BLOCK_SIZE / blocksize)) * blocksize;
                 ptrdiff_t stride  = (rnd() % (MAX_STRIDE / blocksize) + 1) * blocksize;
                 size_t src_offset = 1 + stride + rnd() % MAX_BLOCK_SIZE;

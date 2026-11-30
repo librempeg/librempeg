@@ -21,6 +21,7 @@
  * Loudness compensation FIR coefficients audio source
  */
 
+#include <float.h>
 #include <inttypes.h>
 #include <stdio.h>
 
@@ -37,7 +38,8 @@
 enum {
     INTERP_LINEAR,
     INTERP_CUBIC,
-    INTERP_SPLINE,
+    INTERP_COSINE,
+    INTERP_SMOOTH,
     NB_INTERP
 };
 
@@ -76,7 +78,7 @@ typedef struct LoudEqualContext {
     float db_diff_curve[31];
 
     AVComplexFloat *spline;
-    AVComplexFloat *kernel;
+    float *kernel;
 
     AVTXContext    *itx_ctx;
     av_tx_fn        itx_fn;
@@ -94,13 +96,14 @@ static const AVOption loudequal_options[] = {
     { "r",           "set sample rate",    OFFSET(sample_rate), AV_OPT_TYPE_INT, {.i64 = 44100}, 1, INT_MAX, FLAGS },
     { "nb_samples",  "set the number of samples per requested frame", OFFSET(nb_samples), AV_OPT_TYPE_INT, {.i64 = 1024}, 1, INT_MAX, FLAGS },
     { "n",           "set the number of samples per requested frame", OFFSET(nb_samples), AV_OPT_TYPE_INT, {.i64 = 1024}, 1, INT_MAX, FLAGS },
-    { "nb_taps",     "set the number of taps", OFFSET(nb_taps), AV_OPT_TYPE_INT, {.i64 = 4096}, 1024, 65535, FLAGS },
-    { "t",           "set the number of taps", OFFSET(nb_taps), AV_OPT_TYPE_INT, {.i64 = 4096}, 1024, 65535, FLAGS },
+    { "nb_taps",     "set the number of taps", OFFSET(nb_taps), AV_OPT_TYPE_INT, {.i64 = 4097}, 1024, 65535, FLAGS },
+    { "t",           "set the number of taps", OFFSET(nb_taps), AV_OPT_TYPE_INT, {.i64 = 4097}, 1024, 65535, FLAGS },
     { "interp","set the interpolation", OFFSET(interp), AV_OPT_TYPE_INT, {.i64=0}, 0, NB_INTERP-1, FLAGS, .unit = "interp" },
     { "i",     "set the interpolation", OFFSET(interp), AV_OPT_TYPE_INT, {.i64=0}, 0, NB_INTERP-1, FLAGS, .unit = "interp" },
     { "linear", NULL, 0, AV_OPT_TYPE_CONST, {.i64=INTERP_LINEAR}, 0, 0, FLAGS, .unit = "interp" },
     { "cubic",  NULL, 0, AV_OPT_TYPE_CONST, {.i64=INTERP_CUBIC},  0, 0, FLAGS, .unit = "interp" },
-    { "spline", NULL, 0, AV_OPT_TYPE_CONST, {.i64=INTERP_SPLINE}, 0, 0, FLAGS, .unit = "interp" },
+    { "cosine", NULL, 0, AV_OPT_TYPE_CONST, {.i64=INTERP_COSINE}, 0, 0, FLAGS, .unit = "interp" },
+    { "smooth", NULL, 0, AV_OPT_TYPE_CONST, {.i64=INTERP_SMOOTH}, 0, 0, FLAGS, .unit = "interp" },
     { NULL }
 };
 
@@ -136,8 +139,19 @@ static void gen_inter_curves(AVFilterContext *ctx)
 static void gen_curves(AVFilterContext *ctx, const float phon, float *out)
 {
     LoudEqualContext *s = ctx->priv;
+    const float rounded_phon = roundf(phon * 10.f) / 10.f;
+
+    for (int n = 0; n < FF_ARRAY_ELEMS(iso_phons); n++) {
+        if (rounded_phon == iso_phons[n]) {
+            for (int i = 0; i < FF_ARRAY_ELEMS(iso_curves[0]); i++)
+                out[i] = iso_curves[n][i];
+
+            return;
+        }
+    }
+
     const float lower_phon = floorf(phon / 10.f) * 10.f;
-    const float upper_phon = ceilf(phon / 10.f) * 10.f;
+    const float upper_phon = fminf(lower_phon + 10.f, 100.f);
     const float *lower_curve;
     const float *upper_curve;
     float weight;
@@ -158,7 +172,7 @@ static void gen_curves(AVFilterContext *ctx, const float phon, float *out)
             upper_curve = s->inter_curves[i];
     }
 
-    weight = (phon - lower_phon) / 10.f;
+    weight = (rounded_phon - lower_phon) / 10.f;
     for (int i = 0; i < FF_ARRAY_ELEMS(iso_curves[0]); i++)
         out[i] = lower_curve[i] * (1.f - weight) + upper_curve[i] * weight;
 }
@@ -178,7 +192,7 @@ static void eq_interp(AVComplexFloat *complexf,
 
                 if (interp == INTERP_LINEAR) {
                     const float d  = freq[j+1] - freq[j];
-                    const float d0 = x - freq[j];
+                    const float d0 = fmaxf(x - freq[j], 0.f);
                     const float d1 = freq[j+1] - x;
                     const float g0 = magnitude[j];
                     const float g1 = magnitude[j+1];
@@ -219,21 +233,26 @@ static void eq_interp(AVComplexFloat *complexf,
 
                         g = a * x3 + b * x2 + c * x1 + d;
                     }
-                } else if (interp == INTERP_SPLINE) {
-                    const float d = freq[j+1] - freq[j];
-                    const float u = (x - freq[j]) / d;
-                    const float c0 = magnitude[j];
-                    const float c1 = 1/2.f*(magnitude[j+1]-magnitude[j-1]);
-                    const float c2 = magnitude[j-1] - 5/2.f*magnitude[j] + 2*magnitude[j+1] - 1/2.f*magnitude[j+2];
-                    const float c3 = 1/2.f*(magnitude[j+2]-magnitude[j-1]) + 3/2.f*(magnitude[j]-magnitude[j+1]);
+                } else if (interp == INTERP_COSINE) {
+                    const float fx = (x < freq[j]) ? freq[j] : x;
+                    const float t = logf((fx + FLT_MIN) / (freq[j] + FLT_MIN)) / logf(freq[j+1] / (freq[j] + FLT_MIN));
+                    const float w = 0.5f * (1.f - cosf(M_PIf * t));
+                    const float g0 = magnitude[j];
+                    const float g1 = magnitude[j+1];
 
-                    g = ((c3 * u + c2) * u + c1) * u + c0;
+                    g = g0 + (g1 - g0) * w;
+                } else if (interp == INTERP_SMOOTH) {
+                    const float fx = (x < freq[j]) ? freq[j] : x;
+                    const float t = logf((fx + FLT_MIN) / (freq[j] + FLT_MIN)) / logf(freq[j+1] / (freq[j] + FLT_MIN));
+                    const float w = t * t * (3.f - 2.f * t);
+                    const float g0 = magnitude[j];
+                    const float g1 = magnitude[j+1];
+
+                    g = g0 + (g1 - g0) * w;
                 }
 
                 complexf[i].re = g;
                 complexf[i].im = 0;
-                complexf[minterp * 2 - i - 1].re = g;
-                complexf[minterp * 2 - i - 1].im = 0;
 
                 break;
             }
@@ -244,9 +263,9 @@ static void eq_interp(AVComplexFloat *complexf,
 static av_cold int init(AVFilterContext *ctx)
 {
     LoudEqualContext *s = ctx->priv;
-    const int M = 1 << av_ceil_log2(s->nb_taps);
-    float factor, reference_db_diff, scale = 1.f;
-    int freq_idx = 0, L = M * 2, ret;
+    const int L = 1 << av_ceil_log2(s->nb_taps+1);
+    float factor, reference_db_diff, scale;
+    int freq_idx = 0, ret;
 
     gen_inter_curves(ctx);
     gen_curves(ctx, s->attenuated, s->attenuated_curve);
@@ -261,12 +280,15 @@ static av_cold int init(AVFilterContext *ctx)
     }
 
     reference_db_diff = s->db_diff_curve[freq_idx];
+    for (int i = 0; i < FF_ARRAY_ELEMS(iso_freq); i++)
+        s->db_diff_curve[i] -= reference_db_diff;
 
-    ret = av_tx_init(&s->itx_ctx, &s->itx_fn, AV_TX_FLOAT_FFT, 1, L, &scale, 0);
+    scale = 1.f / L;
+    ret = av_tx_init(&s->itx_ctx, &s->itx_fn, AV_TX_FLOAT_RDFT, 1, L, &scale, 0);
     if (ret < 0)
         return ret;
 
-    s->spline = av_calloc(L, sizeof(*s->spline));
+    s->spline = av_calloc(L/2+1, sizeof(*s->spline));
     s->kernel = av_calloc(L, sizeof(*s->kernel));
     if (!s->spline || !s->kernel)
         return AVERROR(ENOMEM);
@@ -274,20 +296,19 @@ static av_cold int init(AVFilterContext *ctx)
     factor = FFMIN(s->sample_rate * 0.5f, iso_freq[FF_ARRAY_ELEMS(iso_freq) - 1]) / (float)s->nb_taps;
     eq_interp(s->spline, iso_freq, s->db_diff_curve, FF_ARRAY_ELEMS(iso_freq), s->interp, s->nb_taps, factor);
 
-    for (int i = 0; i < L; i++)
-        s->spline[i].re = ff_exp10f((reference_db_diff - s->spline[i].re) / 20.f);
+    for (int i = 0; i < L/2+1; i++)
+        s->spline[i].re = ff_exp10f(s->spline[i].re / 20.f);
 
     s->itx_fn(s->itx_ctx, s->kernel, s->spline, sizeof(*s->kernel));
 
     {
         const int mid = s->nb_taps/2;
 
-        s->spline[0].re = 0.f;
+        memset(s->spline, 0, (L/2+1) * sizeof(*s->spline));
         for (int i = 0; i < mid; i++) {
-            s->spline[mid-i].re = s->kernel[i].re / L;
-            s->spline[mid+i].re = s->kernel[i].re / L;
+            s->spline[mid-i].re = s->kernel[i];
+            s->spline[mid+i].re = s->kernel[i];
         }
-        s->spline[s->nb_taps-1].re = 0.f;
     }
 
     av_tx_uninit(&s->itx_ctx);

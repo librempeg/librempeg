@@ -34,7 +34,7 @@
 #include "libavutil/mem.h"
 #include "libavformat/avio_internal.h"
 #include "libavformat/demux.h"
-#include "mapping.h"
+#include "demuxer.h"
 #include "libavformat/avformat.h"
 #include "libavformat/internal.h"
 
@@ -57,6 +57,7 @@ static const struct ogg_codec * const ogg_codecs[] = {
     &ff_ogm_text_codec,
     &ff_ogm_old_codec,
     &ff_sk_vorbis_codec,
+    &ff_celt_codec,
     NULL
 };
 

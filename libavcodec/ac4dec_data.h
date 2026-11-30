@@ -475,8 +475,8 @@ static const uint8_t n_grp_bits_b[4] = {
     7, 3, 1, 0,
 };
 
-static const uint8_t n_grp_bits_c[4] = {
-    3, 1, 0, 0,
+static const uint8_t n_grp_bits_c[3] = {
+    3, 1, 0,
 };
 
 static const uint8_t channel_mode_bits[] = {

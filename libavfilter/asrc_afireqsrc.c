@@ -53,6 +53,8 @@ typedef struct AudioFIRSourceContext {
     int preset;
     int interp;
     float phase;
+    int invert;
+    double percentage;
 
     int64_t pts;
 
@@ -128,8 +130,8 @@ static const AVOption afireqsrc_options[] = {
     { "g",     "set gain values per band", OFFSET(magnitude_opt), AV_OPT_TYPE_FLOAT|AR, {.arr=&def_gains}, INT16_MIN, INT16_MAX, FLAGS },
     { "bands", "set central frequency values per band", OFFSET(freq_points_opt), AV_OPT_TYPE_FLOAT|AR, {.arr=&def_bands}, 0, INT_MAX, FLAGS },
     { "b",     "set central frequency values per band", OFFSET(freq_points_opt), AV_OPT_TYPE_FLOAT|AR, {.arr=&def_bands}, 0, INT_MAX, FLAGS },
-    { "taps", "set number of taps", OFFSET(nb_taps), AV_OPT_TYPE_INT, {.i64=4096}, 16, UINT16_MAX, FLAGS },
-    { "t",    "set number of taps", OFFSET(nb_taps), AV_OPT_TYPE_INT, {.i64=4096}, 16, UINT16_MAX, FLAGS },
+    { "taps", "set number of taps", OFFSET(nb_taps), AV_OPT_TYPE_INT, {.i64=4097}, 16, UINT16_MAX, FLAGS },
+    { "t",    "set number of taps", OFFSET(nb_taps), AV_OPT_TYPE_INT, {.i64=4097}, 16, UINT16_MAX, FLAGS },
     { "sample_rate", "set sample rate", OFFSET(sample_rate), AV_OPT_TYPE_INT, {.i64=44100},  1, INT_MAX,    FLAGS },
     { "r",           "set sample rate", OFFSET(sample_rate), AV_OPT_TYPE_INT, {.i64=44100},  1, INT_MAX,    FLAGS },
     { "nb_samples", "set the number of samples per requested frame", OFFSET(nb_samples), AV_OPT_TYPE_INT, {.i64 = 1024}, 1, INT_MAX, FLAGS },
@@ -142,6 +144,10 @@ static const AVOption afireqsrc_options[] = {
     { "smooth", NULL, 0, AV_OPT_TYPE_CONST, {.i64=INTERP_SMOOTH}, 0, 0, FLAGS, .unit = "interp" },
     { "phase","set the phase", OFFSET(phase), AV_OPT_TYPE_FLOAT, {.dbl=-1}, -1, 1, FLAGS, .unit = "phase" },
     { "h",    "set the phase", OFFSET(phase), AV_OPT_TYPE_FLOAT, {.dbl=-1}, -1, 1, FLAGS, .unit = "phase" },
+    { "invert", "set the equalizer magnitude inversion", OFFSET(invert), AV_OPT_TYPE_BOOL, {.i64=0}, 0, 1, FLAGS },
+    { "v",      "set the equalizer magnitude inversion", OFFSET(invert), AV_OPT_TYPE_BOOL, {.i64=0}, 0, 1, FLAGS },
+    { "percentage", "set the magnitude percentage", OFFSET(percentage), AV_OPT_TYPE_DOUBLE, {.dbl=100}, 0, 100, FLAGS },
+    { "e",          "set the magnitude percentage", OFFSET(percentage), AV_OPT_TYPE_DOUBLE, {.dbl=100}, 0, 100, FLAGS },
     {NULL}
 };
 
