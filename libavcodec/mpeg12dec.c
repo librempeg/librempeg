@@ -3060,7 +3060,7 @@ static int ipu_decode_frame(AVCodecContext *avctx, AVFrame *frame,
     MPVContext *m = &s->m.c;
     GetBitContext *const gb = &s->m.gb;
     int ret, skip = 0;
-    int has_ie = 0, has_ipu_ctrl_byte = 0, has_iq = 0;
+    int own_ipu_bytecode = 0, has_ipu_ctrl_byte = 0, has_ipu_inst_queue = 0;
 
     // Check for minimal intra MB size (considering mb header, luma & chroma dc VLC, ac EOB VLC)
     if (avpkt->size*8LL < (avctx->width+15)/16 * ((avctx->height+15)/16) * (2LL + 3*4 + 2*2 + 2*6))
@@ -3082,7 +3082,7 @@ static int ipu_decode_frame(AVCodecContext *avctx, AVFrame *frame,
 
     if (avctx->extradata) {
         if (avctx->extradata_size >= IPU_EXTRADATA_SIZE) {
-            has_ie = AV_RB8(avctx->extradata);
+            own_ipu_bytecode = AV_RB8(avctx->extradata);
             has_ipu_ctrl_byte = AV_RB8(avctx->extradata+1);
             s->ipu_variant = (IPUVariantEnum)AV_RB8(avctx->extradata+2);
             s->has_own_intra_matrix = AV_RB8(avctx->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+0));
@@ -3095,27 +3095,25 @@ static int ipu_decode_frame(AVCodecContext *avctx, AVFrame *frame,
             }
         }
     } else {
-        has_ie = 0;
+        own_ipu_bytecode = 0;
         has_ipu_ctrl_byte = 1;
     }
 
-    #if 0
     if (avpkt->side_data && (avpkt->side_data_elems == 1)) {
-        if (avpkt->side_data->data &&
-            avpkt->side_data->type == AV_PKT_DATA_NEW_EXTRADATA &&
-            avpkt->side_data->size == s->iq_size) {
-            s->ipu_inst_queue = (IPUInstructionQueueContext*)avpkt->side_data->data;
-            has_iq = 1;
+        if (avpkt->side_data[0].data &&
+            (avpkt->side_data[0].type == AV_PKT_DATA_NEW_EXTRADATA) &&
+            (avpkt->side_data[0].size == sizeof(IPUInstructionQueueContext))) {
+            s->ipu_inst_queue = (IPUInstructionQueueContext*)avpkt->side_data[0].data;
+            has_ipu_inst_queue = 1;
         }
     } else {
-        has_iq = 0;
+        has_ipu_inst_queue = 0;
     }
-    #endif
 
     #if 0
-    if (has_ie && has_iq) {
+    if (own_ipu_bytecode && ipu_exec_queue) {
         ff_ipu_ctrl_byte_signal(m->avctx, has_ipu_ctrl_byte);
-        ff_ipu_iq_comms_signal(m->avctx, has_iq);
+        ff_ipu_iq_comms_signal(m->avctx, ipu_exec_queue);
         if ((ret = ipu_decode_frame_with_iec(m->avctx, frame)) < 0)
             return ret;
     } else {
