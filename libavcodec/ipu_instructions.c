@@ -1,5 +1,6 @@
+#include "libavutil/log.h"
 #include "libavutil/mem.h"
-#include "ipu_instructions.h"
+#include "mpeg12dec_export.h"
 
 size_t ff_ipu_calc_priv_data_skip_to_ipu_iec_ctx(AVCodecContext *avctx)
 {
@@ -90,7 +91,7 @@ void ff_ipu_set_ctrl(AVCodecContext *avctx, IPUControlRegister ctrl)
         IPUControlRegister *ctrl_in = &ie->ctrl;
 
         /*
-         * coded_block_pattern can range from 0 to 63, 
+         * coded_block_pattern can range from 0 to 63,
          * naturally as it's a 6-bit register var from IPU_CTRL.
          */
         if (ctrl.coded_block_pattern < 0)
@@ -101,7 +102,7 @@ void ff_ipu_set_ctrl(AVCodecContext *avctx, IPUControlRegister ctrl)
             ctrl_in->coded_block_pattern = ctrl.coded_block_pattern;
 
         /*
-         * allowed values of intra_dc_precision are as follows: 
+         * allowed values of intra_dc_precision are as follows:
          * 0 (8-bit), 1 (9-bit), 2 (10-bit), 3 (reserved)
          */
         if (ctrl.intra_dc_precision < 0)
@@ -209,7 +210,7 @@ void ff_ipu_close_block_inst_comm(AVCodecContext *avctx)
     size_t skip = ff_ipu_calc_priv_data_skip_to_ipu_iec_ctx(avctx);
     if (skip) {
         IPUInstructionExecutionContext *ie = (IPUInstructionExecutionContext*)((char*)avctx->priv_data + skip);
-    
+
         if (ie->inst_d)
             av_freep(&ie->inst_d);
     }
@@ -230,7 +231,7 @@ void ff_ipu_queue_ctrl_exec(AVPacket *avpkt, IPUControlRegister ctrl, int is_bus
         iq->busy_until_next_ctrl_execution = is_busy;
 
     /*
-     * coded_block_pattern can range from 0 to 63, 
+     * coded_block_pattern can range from 0 to 63,
      * naturally as it's a 6-bit register var from IPU_CTRL.
      */
     if (ctrl.coded_block_pattern < 0)
@@ -241,7 +242,7 @@ void ff_ipu_queue_ctrl_exec(AVPacket *avpkt, IPUControlRegister ctrl, int is_bus
         ctrl_in->coded_block_pattern = ctrl.coded_block_pattern;
 
     /*
-     * allowed values of intra_dc_precision are as follows: 
+     * allowed values of intra_dc_precision are as follows:
      * 0 (8-bit), 1 (9-bit), 2 (10-bit), 3 (reserved)
      */
     if (ctrl.intra_dc_precision < 0)
@@ -432,4 +433,76 @@ int ff_ipu_new_inst_queue(IPUInstructionQueueContext *queue_store)
 void ff_ipu_close_ipu_context(AVCodecContext *avctx)
 {
     // (todo)
+}
+
+void ff_ipu_queue_ctrl_exec(AVPacket *avpkt, IPUControlRegister ctrl, int is_busy)
+{
+    if (avpkt->side_data && (avpkt->side_data_elems == 1)) {
+        if ((avpkt->side_data[0].type == AV_PKT_DATA_NEW_EXTRADATA) && (avpkt->side_data[0].size == sizeof(IPUInstructionQueueContext)) && avpkt->side_data[0].data) {
+            IPUInstructionQueueContext *iq = (IPUInstructionQueueContext*)avpkt->side_data[0].data;
+            IPUInstructionQueueExecutionContext *queue = &iq->queue;
+
+            if (iq->in_execution) {
+                if (iq->type == IPU_IQ_CTRL) {
+                    IPUInstructionQueueCTRLExecutionContext *ctrl_queue = &queue->ctrl;
+                    if (ctrl_queue->busy_until_next_ctrl_execution) {
+                        av_log(avpkt, AV_LOG_INFO, "queued IPU_CTRL instruction cannot be executed because the previous one is already in progress.\n");
+                    }
+                }
+            } else {
+                iq->type = IPU_IQ_CTRL;
+
+                IPUInstructionQueueCTRLExecutionContext *ctrl_queue = &queue->ctrl;
+                ctrl_queue->busy_until_next_ctrl_execution = (is_busy < 0) ? 0 : (is_busy > 1) ? 1 : is_busy;
+
+                IPUControlRegister *ctrl_in = &ctrl_queue->next_ctrl;
+
+                /* coded_block_pattern can range from 0-63 (max 6-bit value possible). */
+                ctrl_in->coded_block_pattern = (ctrl.coded_block_pattern < 0) ? 0 :
+                                               (ctrl.coded_block_pattern > 63) ? 63 :
+                                                ctrl.coded_block_pattern;
+
+                /* allowed values of intra_dc_precision are as follows:
+                 * 0 (8-bit), 1 (9-bit), 2 (10-bit), 3 (reserved) */
+                ctrl_in->intra_dc_precision = (ctrl.intra_dc_precision < 0) ? 0 :
+                                              (ctrl.intra_dc_precision > 3) ? 3 :
+                                               ctrl.intra_dc_precision;
+
+                /* alternate_scan is either 0 (zigzag scanning) or 1 (alternate scanning) */
+                ctrl_in->alternate_scan = (ctrl.alternate_scan < 0) ? 0 :
+                                          (ctrl.alternate_scan > 1) ? 1 :
+                                           ctrl.alternate_scan;
+
+                /* allowed values of intra_vlc_format are as follows:
+                 * - 0 (MPEG1-compatible 2-dimensional VLC table)
+                 * - 1 (2-dimensional VLC table specially for intra macro block) */
+                ctrl_in->intra_vlc_format = (ctrl.intra_vlc_format < 0) ? 0 :
+                                            (ctrl.intra_vlc_format > 1) ? 1 :
+                                             ctrl.intra_vlc_format;
+
+                /* q_scale_step is either 0 (linear step) or 1 (non-linear step) */
+                ctrl_in->q_scale_step = (ctrl.q_scale_step < 0) ? 0 :
+                                        (ctrl.q_scale_step > 1) ? 1 :
+                                         ctrl.q_scale_step;
+
+                /* mpeg1_bitstream is either 0 (MPEG-2 bit stream) or 1 (MPEG-1 bit stream) */
+                ctrl_in->mpeg1_bitstream = (ctrl.mpeg1_bitstream < 0) ? 0 :
+                                           (ctrl.mpeg1_bitstream > 1) ? 1 :
+                                            ctrl.mpeg1_bitstream;
+
+                /* allowed values of picture_type are as follows:
+                 * 0 (reserved), 1 (I-picture), 2 (P-picture), 3 (B-picture), 4 (D-picture) */
+                ctrl_in->picture_type = (ctrl.picture_type < 0) ? 0 :
+                                        (ctrl.picture_type > 4) ? 4 :
+                                         ctrl.picture_type;
+
+                /* signals a reset of the entire IPU decoding process */
+                ctrl_in->reset = (ctrl.reset < 0) ? 0 :
+                                 (ctrl.reset > 1) ? 1 :
+                                  ctrl.reset;
+
+                iq->in_execution++;
+            }
+        }
+    }
 }

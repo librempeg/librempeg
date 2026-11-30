@@ -10,14 +10,9 @@ typedef enum IPUVariantEnum {
 } IPUVariantEnum;
 
 typedef struct IPUContext {
-    size_t m_offset;
-    size_t ipu_inst_queue_offset;
-    size_t ipu_frame_exec_offset;
-    size_t ipu_variant_offset;
-
     Mpeg12SliceContext m;
     IPUInstructionQueueContext *ipu_inst_queue;
-    IPUFrameExecutionContext ipu_frame_exec;
+    //IPUFrameExecutionContext ipu_frame_exec;
     IPUVariantEnum ipu_variant;
 
     int has_own_intra_matrix;

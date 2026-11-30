@@ -3148,11 +3148,6 @@ static av_cold int ipu_decode_init(AVCodecContext *avctx)
     IPUContext *s = avctx->priv_data;
     MPVContext *const m = &s->m.c;
 
-    s->m_offset = (char*)(&s->m) - (char*)s;
-    s->ipu_inst_queue_offset = (char*)(&s->ipu_inst_queue) - (char*)s;
-    s->ipu_frame_exec_offset = (char*)(&s->ipu_frame_exec) - (char*)s;
-    s->ipu_variant_offset = (char*)(&s->ipu_variant) - (char*)s;
-
     avctx->pix_fmt = AV_PIX_FMT_YUV420P;
     m->avctx       = avctx;
 

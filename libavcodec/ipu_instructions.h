@@ -1,8 +1,9 @@
-#include "avcodec.h"
-#include "packet_internal.h"
-
 #ifndef AVCODEC_IPU_INSTRUCTIONS_H
 #define AVCODEC_IPU_INSTRUCTIONS_H
+
+#include "avcodec.h"
+#include "packet_internal.h"
+#include "mpeg12dec_export.h"
 
 /**
  * IPUBlockCommand
@@ -52,7 +53,7 @@ typedef struct IPUMacroBlockInstructionContext {
  */
 typedef struct IPUFrameExecutionContext {
     int blocks; // how many macroblocks
-    
+
     IPUMacroBlockInstructionContext *mcb_dt; // macroblock info data.
 } IPUFrameExecutionContext;
 
@@ -183,30 +184,31 @@ typedef struct IPUInstructionQueueCMDExecutionContext {
  * IPUInstructionQueueExecutionContext
  */
 typedef struct IPUInstructionQueueExecutionContext {
-    IPUInstructionQueueType iq_type;
     IPUInstructionQueueCTRLExecutionContext ctrl;
     IPUInstructionQueueCMDExecutionContext cmd;
 } IPUInstructionQueueExecutionContext;
 
+#if 0
 /**
  * IPUInstructionQueueContext
  */
 typedef struct IPUInstructionQueueContext {
     int queues;
-    IPUInstructionQueueExecutionContext *queue;
+    int queue_c;
+    IPUInstructionQueueExecutionContext queue;
 } IPUInstructionQueueContext;
+#endif
 
 /**
- * IPUInstructionQueueArgumentContext
+ * IPUInstructionQueueContext
  */
-typedef struct IPUInstructionQueueArgumentContext {
-    int current_queue_number;
-    IPUInstructionQueueType queue_type;
-} IPUInstructionQueueArgumentContext;
+typedef struct IPUInstructionQueueContext {
+    int in_execution;
+    IPUInstructionQueueType type;
+    IPUInstructionQueueExecutionContext queue;
+} IPUInstructionQueueContext;
 
 #if 0
-void ff_ipu_queue_ctrl_exec(AVPacket *avpkt, IPUControlRegister ctrl, int is_busy);
-
 void ff_ipu_queue_inst_exec_from_start(AVPacket *avpkt, IPUBlockCommand next_cmd, IPUIBDECArguments next_args, int x, int y, int max_x, int max_y, int is_busy);
 
 void ff_ipu_execute_queued_ctrl(IPUInstructionQueueType iq_type, IPUInstructionQueueContext *iq, IPUInstructionExecutionContext *ie);
@@ -219,5 +221,7 @@ size_t ff_ipu_calc_priv_data_skip_to_ipu_iec_ctx(AVCodecContext *avctx);
 int ff_ipu_new_inst_queue(IPUInstructionQueueContext *queue_store);
 
 void ff_ipu_close_ipu_context(AVCodecContext *avctx);
+
+void ff_ipu_queue_ctrl_exec(AVPacket *avpkt, IPUControlRegister ctrl, int is_busy);
 
 #endif /* AVCODEC_IPU_H */
