@@ -61,6 +61,8 @@
 #include "profiles.h"
 #include "startcode.h"
 
+#include "mpeg12dec_export.h"
+
 #define A53_MAX_CC_COUNT 2000
 
 enum Mpeg2ClosedCaptionsFormat {
@@ -70,15 +72,6 @@ enum Mpeg2ClosedCaptionsFormat {
     CC_FORMAT_DVD,
     CC_FORMAT_DISH
 };
-
-typedef struct Mpeg12SliceContext {
-    MPVContext c;
-    GetBitContext gb;
-
-    int last_dc[3];                ///< last DC values
-
-    DECLARE_ALIGNED_32(int16_t, block)[12][64];
-} Mpeg12SliceContext;
 
 typedef struct Mpeg1Context {
     Mpeg12SliceContext slice;
@@ -449,7 +442,7 @@ static int mpeg_decode_mb(Mpeg12SliceContext *const s, int *mb_skip_run)
         if (mb_type < 0) {
             av_log(s->c.avctx, AV_LOG_ERROR,
                    "Invalid mb type in I-frame at %d %d\n", s->c.mb_x, s->c.mb_y);
-            return AVERROR_INVALIDDATA;            
+            return AVERROR_INVALIDDATA;
         }
         break;
     case AV_PICTURE_TYPE_P:
@@ -2772,27 +2765,9 @@ const FFCodec ff_mpegvideo_decoder = {
     .p.max_lowres   = 3,
 };
 
-typedef enum IPUVariantEnum {
-    IPU_DEFAULT,
-    IPU_SQUARESOFT,
-    IPU_END
-} IPUVariantEnum;
-
-typedef struct IPUContext {
-    size_t m_offset;
-    size_t ipu_inst_queue_offset;
-    size_t ipu_frame_exec_offset;
-    size_t ipu_variant_offset;
-
-    Mpeg12SliceContext m;
-    IPUInstructionQueueContext *ipu_inst_queue;
-    IPUFrameExecutionContext ipu_frame_exec;
-    IPUVariantEnum ipu_v;
-
-    int flags; // for IPU bitstream only
-    int mpeg1;
-    int dct_type_decode;
-} IPUContext;
+#define IPU_EXTRADATA_SIZE 3 + (2 + 64) + (2 + 64)
+#define IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET 3
+#define IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET 3 + (2 + 64)
 
 // (todo) come up with "control"/"command"-like listing extradata system for our IPU codec.
 // this is to better simulate PS2 IPU processing. (getting closer...)
@@ -3106,10 +3081,18 @@ static int ipu_decode_frame(AVCodecContext *avctx, AVFrame *frame,
         return ret;
 
     if (avctx->extradata) {
-        if (avctx->extradata_size >= 3) {
+        if (avctx->extradata_size >= IPU_EXTRADATA_SIZE) {
             has_ie = AV_RB8(avctx->extradata);
             has_ipu_ctrl_byte = AV_RB8(avctx->extradata+1);
-            s->ipu_v = (IPUVariantEnum)AV_RB8(avctx->extradata+2);
+            s->ipu_variant = (IPUVariantEnum)AV_RB8(avctx->extradata+2);
+            s->has_own_intra_matrix = AV_RB8(avctx->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+0));
+            s->has_own_nonintra_matrix = AV_RB8(avctx->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+0));
+            for (int i = 0; i < 64; i++) {
+                if (s->has_own_intra_matrix)
+                    m->intra_matrix[i] = AV_RB8(avctx->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+2)+i);
+                if (s->has_own_nonintra_matrix)
+                    m->inter_matrix[i] = AV_RB8(avctx->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+2)+i);
+            }
         }
     } else {
         has_ie = 0;
@@ -3164,11 +3147,11 @@ static av_cold int ipu_decode_init(AVCodecContext *avctx)
 {
     IPUContext *s = avctx->priv_data;
     MPVContext *const m = &s->m.c;
-    
+
     s->m_offset = (char*)(&s->m) - (char*)s;
     s->ipu_inst_queue_offset = (char*)(&s->ipu_inst_queue) - (char*)s;
     s->ipu_frame_exec_offset = (char*)(&s->ipu_frame_exec) - (char*)s;
-    s->ipu_variant_offset = (char*)(&s->ipu_v) - (char*)s;
+    s->ipu_variant_offset = (char*)(&s->ipu_variant) - (char*)s;
 
     avctx->pix_fmt = AV_PIX_FMT_YUV420P;
     m->avctx       = avctx;
