@@ -27,7 +27,7 @@
 #include "avio_internal.h"
 #include "demux.h"
 #include "internal.h"
-#include "libavcodec/ipu_instructions.h"
+#include "libavcodec/mpeg12dec_export.h"
 #include "libavcodec/packet_internal.h"
 
 /*
@@ -1254,6 +1254,19 @@ static int read_packet(AVFormatContext *s, AVPacket *pkt)
     return AVERROR_EOF;
 }
 
+static int read_close(AVFormatContext *s)
+{
+    SquarePS2FMVDemuxContext *ps2fmv = s->priv_data;
+    SquarePS2FMVDATSZDemuxContext *dat_sz = &ps2fmv->dat_sz;
+
+    if ((ps2fmv->dat_sz_is_dat) && (dat_sz->dat) && (dat_sz->dat != s->pb))
+        avio_close(dat_sz->dat);
+    if ((ps2fmv->dat_sz_is_sz) && (dat_sz->sz) && (dat_sz->sz != s->pb))
+        avio_close(dat_sz->sz);
+
+    return 0;
+}
+
 const FFInputFormat ff_square_ps2fmv_demuxer = {
     .p.name = "square_ps2fmv",
     .p.long_name = NULL_IF_CONFIG_SMALL("SquareSoft->SquareEnix PS2 FMV"),
@@ -1262,4 +1275,5 @@ const FFInputFormat ff_square_ps2fmv_demuxer = {
     .read_probe = read_probe,
     .read_header = read_header,
     .read_packet = read_packet,
+    .read_close = read_close,
 };
