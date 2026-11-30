@@ -177,6 +177,8 @@ FATE_ACODEC += $(FATE_ACODEC-yes)
 
 $(FATE_ACODEC): tests/data/asynth-44100-2.wav
 
+FATE_SAMPLES_FFPROBE += $(FATE_ACODEC-FFPROBE-yes)
+
 FATE_AVCONV += $(FATE_ACODEC)
 fate-acodec: $(FATE_ACODEC)
 

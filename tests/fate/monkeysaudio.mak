@@ -19,6 +19,14 @@ fate-lossless-monkeysaudio-399: CMD = md5 -i $(TARGET_SAMPLES)/lossless-audio/lu
 FATE_APE += fate-lossless-monkeysaudio-legacy
 fate-lossless-monkeysaudio-legacy: CMD = md5 -i $(TARGET_SAMPLES)/lossless-audio/NoLegacy-cut.ape -f s32le -af asf2sf
 
+fate-lossless-monkeysaudio-399-max-samples: CMD = md5 -max_samples 1000 -i $(TARGET_SAMPLES)/lossless-audio/luckynight-partial.ape -f s16le -af atrim=end_sample=73728,asf2sf
+
+fate-lossless-monkeysaudio-legacy-max-samples: CMD = md5 -max_samples 2 -i $(TARGET_SAMPLES)/lossless-audio/NoLegacy-cut.ape -f s32le -af atrim=end_sample=13824,asf2sf
+
+fate-lossless-monkeysaudio-24bit: CMD = md5 -i $(TARGET_SAMPLES)/lossless-audio/sine-24bit-mac1326-c5000.ape -f s32le -af asf2sf
 FATE_APE := $(if $(call CRC, APE, APE, ASF2SF_FILTER), $(FATE_APE))
+FATE_APE += $(if $(call FILTERDEMDECENCMUX, ASF2SF ATRIM, APE, APE, PCM_S16LE, PCM_S16LE), fate-lossless-monkeysaudio-399-max-samples)
+FATE_APE += $(if $(call FILTERDEMDECENCMUX, ASF2SF ATRIM, APE, APE, PCM_S32LE, PCM_S32LE), fate-lossless-monkeysaudio-legacy-max-samples)
+FATE_APE += $(if $(call FILTERDEMDECENCMUX, ASF2SF, APE, APE, PCM_S32LE, PCM_S32LE), fate-lossless-monkeysaudio-24bit)
 FATE_SAMPLES_FFMPEG += $(FATE_APE)
 fate-lossless-monkeysaudio: $(FATE_APE)
