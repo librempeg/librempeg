@@ -31,6 +31,8 @@ static int read_probe(const AVProbeData *p)
     if (AV_RB32(p->buf) != MKBETAG('E','S','M','P'))
         return 0;
 
+    if (p->buf_size < 10)
+        return 0;
     if (AV_RN16(p->buf+4) == 0)
         return 0;
     if (AV_RN16(p->buf+6) == 0)
