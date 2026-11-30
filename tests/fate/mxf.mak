@@ -121,10 +121,10 @@ fate-mxf-pcm-anc-cbe: CMD = transcode lavfi "testsrc2=s=720x480:r=30000/1001:d=0
 # VBE with 27 channel s16 PCM at 30000/1001: the 1601 sample elements are padded
 # so the delta of the next track is constant, and the 1602 sample KLV, which ends
 # on the KAG, keeps its fill, ST 379-2 8.3.
-FATE_MXF_INDEX_FFPROBE-$(call REMUX, MXF, LAVFI_INDEV TESTSRC2_FILTER ANULLSRC_FILTER AFORMAT_FILTER ARESAMPLE_FILTER \
+FATE_MXF_INDEX_FFPROBE-$(call REMUX, MXF, LAVFI_INDEV TESTSRC2_FILTER ANULLSRC_FILTER AFORMAT_FILTER ASF2SF_FILTER \
                                           WRAPPED_AVFRAME_DECODER PCM_U8_DECODER PCM_S16LE_ENCODER PCM_RECHUNK_BSF MPEG2VIDEO_ENCODER \
                                           MPEGVIDEO_PARSER EXTRACT_EXTRADATA_BSF) += fate-mxf-vbe-fill-audio
-fate-mxf-vbe-fill-audio: CMD = transcode lavfi "testsrc2=s=128x96:r=30000/1001[out0];anullsrc=r=48000:cl=27C,aformat=sample_fmts=u8[out1];anullsrc=r=48000:cl=mono,aformat=sample_fmts=u8[out2]" mxf "-map 0 -c:v mpeg2video -g 0 -q:v 29 -af aresample=osf=s16 -c:a pcm_s16le -t 0.1001" "-map 0 -c copy" "-show_entries packet=stream_index,pos,size -print_format compact"
+fate-mxf-vbe-fill-audio: CMD = transcode lavfi "testsrc2=s=128x96:r=30000/1001[out0];anullsrc=r=48000:cl=27C,aformat=sample_fmts=u8[out1];anullsrc=r=48000:cl=mono,aformat=sample_fmts=u8[out2]" mxf "-map 0 -c:v mpeg2video -g 0 -q:v 29 -af asf2sf=s16 -c:a pcm_s16le -t 0.1001" "-map 0 -c copy" "-show_entries packet=stream_index,pos,size -print_format compact"
 
 FATE_FFMPEG_FFPROBE += $(FATE_MXF_INDEX_FFPROBE-yes)
 
