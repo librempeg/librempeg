@@ -127,6 +127,7 @@ static int wsd_read_header(AVFormatContext *s)
     av_timecode_make_smpte_tc_string2(playback_time, (AVRational){1,1}, avio_rb32(pb) & 0x00ffffffU, 1, 1);
     av_dict_set(&s->metadata, "playback_time", playback_time, 0);
 
+    st->start_time = 0;
     st->codecpar->codec_type  = AVMEDIA_TYPE_AUDIO;
     st->codecpar->codec_id    = AV_CODEC_ID_DSD_MSBF;
     st->codecpar->sample_rate = avio_rb32(pb) / 8;
