@@ -170,10 +170,14 @@ static int read_header(AVFormatContext *s)
             break;
         case 0x03:
             codec = AV_CODEC_ID_ADPCM_PSX;
-            align = 0x10 * channels;
+            align = 16 * channels;
             break;
         case 0x04:
             riff = 1;
+            break;
+        case 0x05:
+            codec = AV_CODEC_ID_ADPCM_PSXC;
+            align = 4 * channels;
             break;
         default:
             avpriv_request_sample(s, "codec %02x", codec);
