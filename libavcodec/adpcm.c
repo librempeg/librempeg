@@ -98,6 +98,25 @@ static const float psx_adpcm_table[5][2] = {
     { 1.90625f, -0.9375f },
 };
 
+static const float psxc_adpcm_table[16][2] = {
+    { 0.0f,  0.0f },
+    { 0.9375f,  0.0f },
+    { 1.796875f, -0.8125f },
+    { 1.53125f, -0.859375f },
+    { 1.90625f, -0.9375f },
+    { 0.46875f, -0.0f },
+    { 0.8984375f, -0.40625f },
+    { 0.765625f, -0.4296875f },
+    { 0.953125f, -0.46875f },
+    { 0.234375f, -0.0f },
+    { 0.44921875f,-0.203125f },
+    { 0.3828125f, -0.21484375f },
+    { 0.4765625f, -0.234375f },
+    { 0.5f, -0.9375f },
+    { 0.234375f, -0.9375f },
+    { 0.109375f, -0.9375f },
+};
+
 static const int8_t fmod_adpcm_table[8][2] = {
     {   0,   0 },
     {  60,   0 },
@@ -4516,20 +4535,19 @@ static int adpcm_decode_frame(AVCodecContext *avctx, AVFrame *frame,
         for (int block = 0; block < avpkt->size / avctx->block_align; block++) {
             int nb_samples_per_block = ((avctx->block_align - 1) / channels) * 2;
             for (int channel = 0; channel < channels; channel++) {
-                int coef1, coef2, hist1, hist2;
                 int filter, shift, byte;
+                float coef1, coef2;
+                int hist1, hist2;
 
                 samples = samples_p[channel] + block * nb_samples_per_block;
                 av_assert0((block + 1) * nb_samples_per_block <= nb_samples);
 
                 filter = bytestream2_get_byteu(&gb);
-                shift  = filter & 0xf;
+                shift  = 20 - (filter & 0xf);
                 filter = filter >> 4;
-                if (filter >= FF_ARRAY_ELEMS(xa_adpcm_table))
-                    return AVERROR_INVALIDDATA;
 
-                coef1 = xa_adpcm_table[filter][0];
-                coef2 = xa_adpcm_table[filter][1];
+                coef1 = psxc_adpcm_table[filter][0];
+                coef2 = psxc_adpcm_table[filter][1];
 
                 hist1 = c->status[channel].sample1;
                 hist2 = c->status[channel].sample2;
@@ -4544,8 +4562,9 @@ static int adpcm_decode_frame(AVCodecContext *avctx, AVFrame *frame,
                         scale = sign_extend(byte & 0xF, 4);
                     }
 
-                    scale  = scale * (1 << 12);
-                    sample = (int)((scale >> shift) + (hist1 * coef1 + hist2 * coef2) / 64);
+                    scale  = scale * (1 << shift);
+                    sample = scale + (int32_t)((hist1 * coef1 + hist2 * coef2) * 256.f);
+                    sample >>= 8;
                     *samples++ = av_clip_int16(sample);
                     hist2 = hist1;
                     hist1 = sample;
