@@ -1,8 +1,9 @@
 #include "libavutil/log.h"
 #include "libavutil/mem.h"
 #include "mpeg12dec_export.h"
-#include <winscard.h>
+#include <string.h>
 
+#if 0
 size_t ff_ipu_calc_priv_data_skip_to_ipu_iec_ctx(AVCodecContext *avctx)
 {
     size_t ret = 0;
@@ -16,7 +17,6 @@ size_t ff_ipu_calc_priv_data_skip_to_ipu_iec_ctx(AVCodecContext *avctx)
     return ret;
 }
 
-#if 0
 void ff_ipu_init_inst_exec_list(AVCodecContext *avctx, int x, int y)
 {
     size_t skip = ff_ipu_calc_priv_data_skip_to_ipu_iec_ctx(avctx);
@@ -424,16 +424,102 @@ void ff_ipu_execute_queued_cmd(IPUInstructionQueueType iq_type, IPUInstructionQu
         }
     }
 }
-#endif
+
+void ff_ipu_ctrl_byte_signal(AVCodecContext *avctx, int ipu_flags_exist)
+{
+    size_t skip = ff_ipu_calc_priv_data_skip_to_ipu_iec_ctx(avctx);
+    if (skip) {
+        IPUInstructionExecutionContext *ie = (IPUInstructionExecutionContext*)((char*)avctx->priv_data + skip);
+
+        if (ipu_flags_exist < 0)
+            ie->ipu_flags_exist = 0;
+        else if (ipu_flags_exist > 1)
+            ie->ipu_flags_exist = 1;
+        else
+            ie->ipu_flags_exist = ipu_flags_exist;
+    }
+}
 
 int ff_ipu_new_inst_queue(IPUInstructionQueueContext *queue_store)
 {
     return 0;
 }
+#endif
 
 void ff_ipu_close_ipu_context(AVCodecContext *avctx)
 {
     // (todo)
+}
+
+void ff_ipu_struct_register_class_info(AVPacket *avpkt, const char *class_name)
+{
+    if (class_name) {
+        int name_pos = 0;
+        int name_size = 0;
+        char name_char = 0;
+        while (1) {
+            name_char = class_name[name_pos];
+            if (name_char)
+                name_size++;
+            else
+                break;
+            name_pos++;
+        }
+
+        if (name_size > 0) {
+            if (avpkt->side_data) {
+                int existing_classes[2] = {0, 0};
+                for (int i = (avpkt->side_data_elems - 1); i < avpkt->side_data_elems; i++) {
+                    if (avpkt->side_data[0].type == AV_PKT_DATA_NEW_EXTRADATA) {
+                        IPUClassDescriptor *class_str = (IPUClassDescriptor*)avpkt->side_data[i].data;
+                        if (class_str->name) {
+                            if (!memcmp(class_str->name, "IPUInstructionQueueContext", name_size)) {
+                                existing_classes[0]++;
+                                if (existing_classes[0])
+                                    break;
+                            }
+                        } else {
+                            if (!memcmp(class_name, "IPUInstructionQueueContext", name_size)) {
+                                if (!class_str->class_size)
+                                    class_str->class_size = sizeof(IPUInstructionQueueContext);
+                            }
+                            if (!class_str->class_ptr || (class_str->class_ptr != (void*)class_str))
+                                class_str->class_ptr = (void*)class_str;
+                            if (!class_str->name_size)
+                                class_str->name_size = name_size;
+                            if (!class_str->name) {
+                                class_str->name = (char*)av_mallocz(name_size+1);
+                                if (class_str->name)
+                                    memcpy(class_str->name, class_name, name_size);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+void ff_ipu_clear_existing_class_info(AVPacket *avpkt)
+{
+    if (avpkt->side_data) {
+        for (int i = (avpkt->side_data_elems - 1); i < avpkt->side_data_elems; i++) {
+            if (avpkt->side_data[0].type == AV_PKT_DATA_NEW_EXTRADATA) {
+                IPUClassDescriptor *class_str = (IPUClassDescriptor*)avpkt->side_data[i].data;
+                if (class_str->name) {
+                    av_freep(&class_str->name);
+                    class_str->name_size = 0;
+                    if (class_str->class_size) {
+                        memset(class_str+sizeof(IPUClassDescriptor), 0, class_str->class_size);
+                        class_str->class_size = 0;
+                    }
+                    if (class_str->class_ptr)
+                        class_str->class_ptr = NULL;
+                    /* whatever is allocated in the above pointer will be deallocated elsewhere. */
+                }
+            }
+        }
+    }
 }
 
 static int ff_ipu_class_lookup(AVPacket *avpkt, const char *class_name, void **result)
@@ -443,12 +529,14 @@ static int ff_ipu_class_lookup(AVPacket *avpkt, const char *class_name, void **r
     if (avpkt->side_data) {
         for (int i = (avpkt->side_data_elems - 1); i < avpkt->side_data_elems; i++) {
             if (avpkt->side_data[0].type == AV_PKT_DATA_NEW_EXTRADATA) {
-                IPUClassInfo *class_str = (IPUClassInfo*)avpkt->side_data[i].data;
-                if (!memcmp(class_name, "IPUInstructionQueueContext", class_str->name_size)) {
-                    if (result)
-                        *(result) = class_str;
-                    found = 1;
-                    break;
+                IPUClassDescriptor *class_str = (IPUClassDescriptor*)avpkt->side_data[i].data;
+                if (class_str->class_ptr == class_str) {
+                    if (!memcmp(class_name, "IPUInstructionQueueContext", class_str->name_size)) {
+                        if (result)
+                            *(result) = class_str;
+                        found = 1;
+                        break;
+                    }
                 }
             }
         }
@@ -531,84 +619,57 @@ void ff_ipu_queue_ctrl_exec(AVPacket *avpkt, IPUControlRegister ctrl, int is_bus
     }
 }
 
-void ff_ipu_ctrl_byte_signal(AVCodecContext *avctx, int ipu_flags_exist)
+void ff_ipu_queue_ctrl_exec2(AVPacket *avpkt, const uint32_t ctrl, int is_busy)
 {
-    #if 0
-    size_t skip = ff_ipu_calc_priv_data_skip_to_ipu_iec_ctx(avctx);
-    if (skip) {
-        IPUInstructionExecutionContext *ie = (IPUInstructionExecutionContext*)((char*)avctx->priv_data + skip);
+    IPUInstructionQueueContext *iq = NULL;
 
-        if (ipu_flags_exist < 0)
-            ie->ipu_flags_exist = 0;
-        else if (ipu_flags_exist > 1)
-            ie->ipu_flags_exist = 1;
-        else
-            ie->ipu_flags_exist = ipu_flags_exist;
-    }
-    #endif
-}
+    if (!ff_ipu_class_lookup(avpkt, "IPUInstructionQueueContext", (void**)&iq)) {
+        IPUInstructionQueueExecutionContext *queue = &iq->queue;
 
-void ff_ipu_struct_register_class_info(AVPacket *avpkt, const char *class_name)
-{
-    if (class_name) {
-        int name_pos = 0;
-        int name_size = 0;
-        char name_char = 0;
-        while (1) {
-            name_char = class_name[name_pos];
-            if (name_char)
-                name_size++;
-            else
-                break;
-            name_pos++;
-        }
-
-        if (name_size > 0) {
-            if (avpkt->side_data) {
-                int existing_classes[2] = {0, 0};
-                for (int i = (avpkt->side_data_elems - 1); i < avpkt->side_data_elems; i++) {
-                    if (avpkt->side_data[0].type == AV_PKT_DATA_NEW_EXTRADATA) {
-                        IPUClassInfo *class_str = (IPUClassInfo*)avpkt->side_data[i].data;
-                        if (class_str->name) {
-                            if (!memcmp(class_str->name, "IPUInstructionQueueContext", name_size)) {
-                                existing_classes[0]++;
-                                if (existing_classes[0])
-                                    break;
-                            }
-                        } else {
-                            if (!memcmp(class_name, "IPUInstructionQueueContext", name_size)) {
-                                if (!class_str->class_size)
-                                    class_str->class_size = sizeof(IPUInstructionQueueContext);
-                            }
-                            if (!class_str->name_size)
-                                class_str->name_size = name_size;
-                            if (!class_str->name) {
-                                class_str->name = (char*)av_mallocz(name_size+1);
-                                if (class_str->name)
-                                    memcpy(class_str->name, class_name, name_size);
-                            }
-                        }
-                    }
+        if (!iq->execute_on_the_fly) {
+            if (iq->in_execution) {
+                if (iq->type == IPU_IQ_CTRL) {
+                    IPUInstructionQueueCTRLExecutionContext *ctrl_queue = &queue->ctrl;
+                    if (ctrl_queue->busy_until_next_ctrl_execution)
+                        av_log(avpkt, AV_LOG_INFO, "queued IPU_CTRL instruction cannot be executed because the previous one is already in progress.\n");
                 }
-            }
-        }
-    }
-}
+            } else {
+                iq->type = IPU_IQ_CTRL;
 
-void ff_ipu_clear_existing_class_info(AVPacket *avpkt)
-{
-    if (avpkt->side_data) {
-        for (int i = (avpkt->side_data_elems - 1); i < avpkt->side_data_elems; i++) {
-            if (avpkt->side_data[0].type == AV_PKT_DATA_NEW_EXTRADATA) {
-                IPUClassInfo *class_str = (IPUClassInfo*)avpkt->side_data[i].data;
-                if (class_str->name) {
-                    av_freep(&class_str->name);
-                    class_str->name_size = 0;
-                    if (class_str->class_size) {
-                        memset(class_str+sizeof(IPUClassInfo), 0, class_str->class_size);
-                        class_str->class_size = 0;
-                    }
-                }
+                IPUInstructionQueueCTRLExecutionContext *ctrl_queue = &queue->ctrl;
+                ctrl_queue->busy_until_next_ctrl_execution = (is_busy < 0) ? 0 : (is_busy > 1) ? 1 : is_busy;
+
+                IPUControlRegister *ctrl_in = &ctrl_queue->next_ctrl;
+
+                /* coded_block_pattern can range from 0-63 (max 6-bit value possible). */
+                ctrl_in->coded_block_pattern = (ctrl >> 8) & 0x3f;
+
+                /* allowed values of intra_dc_precision are as follows:
+                 * 0 (8-bit), 1 (9-bit), 2 (10-bit), 3 (reserved) */
+                ctrl_in->intra_dc_precision = (ctrl >> 16) & 3;
+
+                /* alternate_scan is either 0 (zigzag scanning) or 1 (alternate scanning) */
+                ctrl_in->alternate_scan = (ctrl >> 20) & 1;
+
+                /* allowed values of intra_vlc_format are as follows:
+                 * - 0 (MPEG1-compatible 2-dimensional VLC table)
+                 * - 1 (2-dimensional VLC table specially for intra macro block) */
+                ctrl_in->intra_vlc_format = (ctrl >> 21) & 1;
+
+                /* q_scale_step is either 0 (linear step) or 1 (non-linear step) */
+                ctrl_in->q_scale_step = (ctrl >> 22) & 1;
+
+                /* mpeg1_bitstream is either 0 (MPEG-2 bit stream) or 1 (MPEG-1 bit stream) */
+                ctrl_in->mpeg1_bitstream = (ctrl >> 23) & 1;
+
+                /* allowed values of picture_type are as follows:
+                 * 0 (reserved), 1 (I-picture), 2 (P-picture), 3 (B-picture), 4 (D-picture) */
+                ctrl_in->picture_type = (ctrl >> 24) & 7;
+
+                /* signals a reset of the entire IPU decoding process */
+                ctrl_in->reset = (ctrl >> 30) & 1;
+
+                iq->in_execution++;
             }
         }
     }

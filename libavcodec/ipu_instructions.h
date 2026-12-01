@@ -5,11 +5,15 @@
 #include "packet_internal.h"
 #include "mpeg12dec_export.h"
 
-typedef struct IPUClassInfo {
+/**
+ * IPUClassDescriptor
+ */
+typedef struct IPUClassDescriptor {
     int class_size;
+    void *class_ptr;
     int name_size;
     char *name;
-} IPUClassInfo;
+} IPUClassDescriptor;
 
 /**
  * IPUBlockCommand
@@ -62,6 +66,66 @@ typedef struct IPUFrameExecutionContext {
 
     IPUMacroBlockInstructionContext *mcb_dt; // macroblock info data.
 } IPUFrameExecutionContext;
+
+#if 0
+int IPUInstructionQueue_QueuedInst = 0;
+int IPUInstructionQueue_TotalInst = 0;
+#endif
+
+/**
+ * IPUInstructionQueueType
+ */
+typedef enum IPUInstructionQueueType {
+    IPU_IQ_dummy00 = 0,
+    IPU_IQ_CTRL,
+    IPU_IQ_CMD,
+    IPU_IQ_end
+} IPUInstructionQueueType;
+
+/**
+ * IPUInstructionQueueCTRLExecutionContext
+ */
+typedef struct IPUInstructionQueueCTRLExecutionContext {
+    int busy_until_next_ctrl_execution; // signals the need to wait until the entire frame is fully executed (decoded).
+    IPUControlRegister next_ctrl; // bitstream decoding options.
+} IPUInstructionQueueCTRLExecutionContext;
+
+/**
+ * IPUInstructionQueueCMDExecutionContext
+ */
+typedef struct IPUInstructionQueueCMDExecutionContext {
+    int busy_until_next_cmd_instruction; // signals the need to wait until the entire macroblock is fully executed (decoded).
+    IPUBlockCommand next_cmd; // next IPU block command
+    IPUIBDECArguments next_args; // next IDEC/BDEC arguments
+    int blk_i; // target macro block.
+    int blk_i_end; // last macro block.
+} IPUInstructionQueueCMDExecutionContext;
+
+/**
+ * IPUInstructionQueueExecutionContext
+ */
+typedef struct IPUInstructionQueueExecutionContext {
+    IPUInstructionQueueCTRLExecutionContext ctrl;
+    IPUInstructionQueueCMDExecutionContext cmd;
+} IPUInstructionQueueExecutionContext;
+
+/**
+ * IPUInstructionQueueContext
+ */
+typedef struct IPUInstructionQueueContext {
+    IPUClassDescriptor name;
+    int in_execution;
+    int execute_on_the_fly;
+    IPUInstructionQueueType type;
+    IPUInstructionQueueExecutionContext queue;
+} IPUInstructionQueueContext;
+
+#if 0
+void ff_ipu_queue_inst_exec_from_start(AVPacket *avpkt, IPUBlockCommand next_cmd, IPUIBDECArguments next_args, int x, int y, int max_x, int max_y, int is_busy);
+
+void ff_ipu_execute_queued_ctrl(IPUInstructionQueueType iq_type, IPUInstructionQueueContext *iq, IPUInstructionExecutionContext *ie);
+
+void ff_ipu_execute_queued_cmd(IPUInstructionQueueType iq_type, IPUInstructionQueueContext *iq, IPUInstructionExecutionContext *ie);
 
 /**
  * Fulfills the execution list of an IPU frame.
@@ -152,85 +216,10 @@ void ff_ipu_set_inst_to_exec_from_start(AVCodecContext *avctx, IPUBlockCommand c
 
 void ff_ipu_close_block_inst_comm(AVCodecContext *avctx);
 
-#if 0
-int IPUInstructionQueue_QueuedInst = 0;
-int IPUInstructionQueue_TotalInst = 0;
-#endif
-
-/**
- * IPUInstructionQueueType
- */
-typedef enum IPUInstructionQueueType {
-    IPU_IQ_dummy00 = 0,
-    IPU_IQ_CTRL,
-    IPU_IQ_CMD,
-    IPU_IQ_end
-} IPUInstructionQueueType;
-
-/**
- * IPUInstructionQueueCTRLExecutionContext
- */
-typedef struct IPUInstructionQueueCTRLExecutionContext {
-    int busy_until_next_ctrl_execution; // signals the need to wait until the entire frame is fully executed (decoded).
-    IPUControlRegister next_ctrl; // bitstream decoding options.
-} IPUInstructionQueueCTRLExecutionContext;
-
-/**
- * IPUInstructionQueueCMDExecutionContext
- */
-typedef struct IPUInstructionQueueCMDExecutionContext {
-    int busy_until_next_cmd_instruction; // signals the need to wait until the entire macroblock is fully executed (decoded).
-    IPUBlockCommand next_cmd; // next IPU block command
-    IPUIBDECArguments next_args; // next IDEC/BDEC arguments
-    int blk_i; // target macro block.
-    int blk_i_end; // last macro block.
-} IPUInstructionQueueCMDExecutionContext;
-
-/**
- * IPUInstructionQueueExecutionContext
- */
-typedef struct IPUInstructionQueueExecutionContext {
-    IPUInstructionQueueCTRLExecutionContext ctrl;
-    IPUInstructionQueueCMDExecutionContext cmd;
-} IPUInstructionQueueExecutionContext;
-
-#if 0
-/**
- * IPUInstructionQueueContext
- */
-typedef struct IPUInstructionQueueContext {
-    int queues;
-    int queue_c;
-    IPUInstructionQueueExecutionContext queue;
-} IPUInstructionQueueContext;
-#endif
-
-/**
- * IPUInstructionQueueContext
- */
-typedef struct IPUInstructionQueueContext {
-    IPUClassInfo name;
-    int in_execution;
-    int execute_on_the_fly;
-    IPUInstructionQueueType type;
-    IPUInstructionQueueExecutionContext queue;
-} IPUInstructionQueueContext;
-
-#if 0
-void ff_ipu_queue_inst_exec_from_start(AVPacket *avpkt, IPUBlockCommand next_cmd, IPUIBDECArguments next_args, int x, int y, int max_x, int max_y, int is_busy);
-
-void ff_ipu_execute_queued_ctrl(IPUInstructionQueueType iq_type, IPUInstructionQueueContext *iq, IPUInstructionExecutionContext *ie);
-
-void ff_ipu_execute_queued_cmd(IPUInstructionQueueType iq_type, IPUInstructionQueueContext *iq, IPUInstructionExecutionContext *ie);
-#endif
-
 size_t ff_ipu_calc_priv_data_skip_to_ipu_iec_ctx(AVCodecContext *avctx);
 
 int ff_ipu_new_inst_queue(IPUInstructionQueueContext *queue_store);
-
-void ff_ipu_close_ipu_context(AVCodecContext *avctx);
-
-void ff_ipu_queue_ctrl_exec(AVPacket *avpkt, IPUControlRegister ctrl, int is_busy);
+#endif
 
 /**
  * Creates a named class descriptor around any given struct,
@@ -255,5 +244,14 @@ void ff_ipu_struct_register_class_info(AVPacket *avpkt, const char *class_name);
  * @param avpkt The specified address of an AVPacket object, if any.
  */
 void ff_ipu_clear_existing_class_info(AVPacket *avpkt);
+
+void ff_ipu_close_ipu_context(AVCodecContext *avctx);
+
+/* Uploads an IPU_CTRL instruction that's already deciphered and prepared into an IPUControlRegister variable elsewhere.
+ * The "is_busy" argument is meant to passed for when you intend for an IPU_CTRL instruction to be executed before all else. */
+void ff_ipu_queue_ctrl_exec(AVPacket *avpkt, IPUControlRegister ctrl, int is_busy);
+/* For those who just want to pass on a IPU_CTRL instruction without dexterous dedication to solving the puzzle of what they could possibly mean.
+ * The "is_busy" argument is meant to passed for when you intend for an IPU_CTRL instruction to be executed before all else. */
+void ff_ipu_queue_ctrl_exec2(AVPacket *avpkt, const uint32_t ctrl, int is_busy);
 
 #endif /* AVCODEC_IPU_INSTRUCTIONS_H */
