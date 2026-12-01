@@ -103,7 +103,7 @@ typedef struct SquarePS2FMVDATSZIPUContext
 typedef struct SquarePS2FMVDATSZDemuxContext {
     AVIOContext *dat;
     AVIOContext *sz;
-    int intra_quant_twomatrix;
+    int twoquant_matrix;
     size_t intra_quant_matrix_offset;
     size_t non_intra_quant_matrix_offset;
     size_t frame_size_pos;
@@ -123,8 +123,8 @@ typedef struct SquarePS2FMVDemuxContext {
     int dat_sz_is_dat;
     int dat_sz_is_sz;
     SquarePS2FMVDATSZDemuxContext dat_sz;
-    int intra_quant_exists;
-    int intra_quant_read;
+    int twoquant_matrix_exists;
+    int twoquant_matrix_read;
     int video_stream_index;
     unsigned int block_frames;
     unsigned int block_size;
@@ -689,7 +689,7 @@ static int header_try_dat_sz_sz(AVFormatContext *s)
         return 0;
 
     if ((intra_matrix == 64) && (non_intra_matrix == 64))
-        dat_sz->intra_quant_twomatrix = 1;
+        dat_sz->twoquant_matrix = 1;
 
     return 1;
 }
@@ -948,11 +948,11 @@ static int square_ps2fmv_set_iq_read_from_sz(SquarePS2FMVDemuxContext *ps2fmv)
     if (sz_pos > 0)
         return -2;
 
-    if ((dat_sz->intra_quant_twomatrix) && !(ps2fmv->intra_quant_exists)) {
+    if ((dat_sz->twoquant_matrix) && !(ps2fmv->twoquant_matrix_exists)) {
         dat_sz->intra_quant_matrix_offset = 0;
         dat_sz->non_intra_quant_matrix_offset = 64;
         dat_sz->frame_size_pos = 128;
-        ps2fmv->intra_quant_exists = 1;
+        ps2fmv->twoquant_matrix_exists = 1;
     }
 
     return 1;
@@ -978,7 +978,7 @@ static int square_ps2fmv_read_iq_from_sz(AVFormatContext *s)
     if (sz_pos)
         return AVERROR_INVALIDDATA;
 
-    if ((dat_sz->intra_quant_twomatrix) && (ps2fmv->intra_quant_exists) && (!ps2fmv->intra_quant_read)) {
+    if (dat_sz->twoquant_matrix && ps2fmv->twoquant_matrix_exists && !ps2fmv->twoquant_matrix_read) {
         if (ps2fmv->video_stream_index == -1) {
             st = avformat_new_stream(s, NULL);
             if (!st)
@@ -1010,7 +1010,7 @@ static int square_ps2fmv_read_iq_from_sz(AVFormatContext *s)
             avio_seek(dat_sz->sz, dat_sz->non_intra_quant_matrix_offset, SEEK_SET);
             avio_read(dat_sz->sz, st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+2), 64);
 
-            ps2fmv->intra_quant_read = 1;
+            ps2fmv->twoquant_matrix_read = 1;
         }
     }
 
