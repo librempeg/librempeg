@@ -202,6 +202,7 @@ extern const FFInputFormat  ff_diva_demuxer;
 extern const FFInputFormat  ff_dkanim_demuxer;
 extern const FFInputFormat  ff_dnxhd_demuxer;
 extern const FFOutputFormat ff_dnxhd_muxer;
+extern const FFInputFormat  ff_dsdpg_demuxer;
 extern const FFInputFormat  ff_dsf_demuxer;
 extern const FFInputFormat  ff_dsi_demuxer;
 extern const FFInputFormat  ff_dsicin_demuxer;

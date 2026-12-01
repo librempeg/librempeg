@@ -262,6 +262,7 @@ OBJS-$(CONFIG_DIVA_DEMUXER)              += diva.o pcm.o
 OBJS-$(CONFIG_DKANIM_DEMUXER)            += dkanim.o
 OBJS-$(CONFIG_DNXHD_DEMUXER)             += dnxhddec.o rawdec.o
 OBJS-$(CONFIG_DNXHD_MUXER)               += rawenc.o
+OBJS-$(CONFIG_DSDPG_DEMUXER)             += dsdpg.o
 OBJS-$(CONFIG_DSF_DEMUXER)               += dsfdec.o
 OBJS-$(CONFIG_DSICIN_DEMUXER)            += dsicin.o
 OBJS-$(CONFIG_DSI_DEMUXER)               += dsidec.o
