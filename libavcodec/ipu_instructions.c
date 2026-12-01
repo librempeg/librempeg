@@ -197,7 +197,7 @@ void ff_ipu_set_inst_to_exec_from_start(AVCodecContext *avctx, IPUBlockCommand c
                         else if (cmd == IPU_CMD_BDEC) {
                             args_in->dct_type = args.dct_type;
                             args_in->reset_dc_pred = args.reset_dc_pred;
-                            args_in->macro_block_intra = args.macro_block_intra;
+                            args_in->is_intra_mb = args.is_intra_mb;
                         }
                     }
                 }
@@ -353,12 +353,12 @@ void ff_ipu_queue_inst_exec_from_start(AVPacket *avpkt, IPUBlockCommand next_cmd
             else
                 args_in->reset_dc_pred = next_args.reset_dc_pred;
             //
-            if (next_args.macro_block_intra < 0)
-                args_in->macro_block_intra = 0;
-            else if (next_args.macro_block_intra > 1)
-                args_in->macro_block_intra = 1;
+            if (next_args.is_intra_mb < 0)
+                args_in->is_intra_mb = 0;
+            else if (next_args.is_intra_mb > 1)
+                args_in->is_intra_mb = 1;
             else
-                args_in->macro_block_intra = next_args.macro_block_intra;
+                args_in->is_intra_mb = next_args.is_intra_mb;
         }
     }
 
@@ -414,7 +414,7 @@ void ff_ipu_execute_queued_cmd(IPUInstructionQueueType iq_type, IPUInstructionQu
                         else if (iq->next_cmd == IPU_CMD_BDEC) {
                             args_d->dct_type = iq->next_args.dct_type;
                             args_d->reset_dc_pred = iq->next_args.reset_dc_pred;
-                            args_d->macro_block_intra = iq->next_args.macro_block_intra;
+                            args_d->is_intra_mb = iq->next_args.is_intra_mb;
                         }
                     }
                 }

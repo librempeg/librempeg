@@ -29,9 +29,9 @@ typedef enum IPUBlockCommand {
 typedef struct IPUIBDECArguments {
     int qscale_code; // IPU IDEC/BDEC command
     int dtd; // IPU IDEC command only (DT (DCT Type) Decode)
-    int dct_type; // IPU BDEC command only
-    int reset_dc_pred; // IPU BDEC command only
-    int macro_block_intra; // IPU BDEC command only
+    int dct_type; // IPU BDEC command only (frame/field DCT)
+    int reset_dc_pred; // IPU BDEC command only (whether to reset DC prediction value)
+    int is_intra_mb; // IPU BDEC command only (intra/non-intra (inter) macroblock)
 } IPUIBDECArguments;
 
 /**
