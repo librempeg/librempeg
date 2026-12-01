@@ -294,6 +294,7 @@ typedef struct MOVStreamContext {
     int *open_key_samples;
     int open_key_samples_count;
     uint32_t min_sample_duration;
+    int stored_time_scale; ///< best_fit_ts: time scale the sample table was moved from, 0 if it was not
 
     int nb_frames_for_fps;
     int64_t duration_for_fps;
@@ -409,6 +410,7 @@ typedef struct MOVContext {
     unsigned int nb_chapter_tracks;
     int use_absolute_path;
     int ignore_editlist;
+    int best_fit_ts;
     int advanced_editlist;
     int advanced_editlist_autodisabled;
     int ignore_chapters;
