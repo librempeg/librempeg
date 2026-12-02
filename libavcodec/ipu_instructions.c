@@ -761,17 +761,8 @@ int ff_ipu_cmd_exec(IPUContext *ipu, AVFrame *frame, const uint32_t ipu_cmd, con
                 }
 
                 if (ipu->mb_count > 0) {
-                    ipu->mb_count--;
-                    memset(block, 0, 6 * sizeof(*block));
-
-                    block[0][0] = ipu->m.last_dc[0];
-                    block[1][0] = ipu->m.last_dc[0];
-                    block[2][0] = ipu->m.last_dc[0];
-                    block[3][0] = ipu->m.last_dc[0];
-                    block[4][0] = ipu->m.last_dc[1];
-                    block[5][0] = ipu->m.last_dc[2];
-
-                    goto skip_mb;
+                    ipu->m.last_dc[0] = ipu->m.last_dc[1] = ipu->m.last_dc[2] = 128 << m->intra_dc_precision;
+                    ipu->mb_count = 0;
                 }
 
                 if ((ret = ipu_get_macroblock_type(ipu, x, y)) == AVERROR_INVALIDDATA)
@@ -787,25 +778,17 @@ int ff_ipu_cmd_exec(IPUContext *ipu, AVFrame *frame, const uint32_t ipu_cmd, con
                 memset(block, 0, 6 * sizeof(*block));
 
                 for (int n = 0; n < 6; n++) {
-                    if (ipu->mpeg1) {
-                        ret = (m->pict_type == AV_PICTURE_TYPE_I)
-                               ? ff_mpeg1_decode_block_intra(gb,
-                                                             m->intra_matrix,
-                                                             m->intra_scantable.permutated,
-                                                             ipu->m.last_dc, block[n],
-                                                             n, m->qscale)
-                               : mpeg1_decode_block_inter(&ipu->m, block[n], n);
-                    } else {
-                        ret = (m->pict_type == AV_PICTURE_TYPE_I)
-                               ? mpeg2_decode_block_intra(&ipu->m, block[n], n)
-                               : mpeg2_decode_block_non_intra(&ipu->m, block[n], n);
-                    }
+                    ret = (ipu->mpeg1)
+                        ? ff_mpeg1_decode_block_intra(gb, m->intra_matrix,
+                                                      m->intra_scantable.permutated,
+                                                      ipu->m.last_dc, block[n],
+                                                      n, m->qscale)
+                        : mpeg2_decode_block_intra(&ipu->m, block[n], n);
 
                     if (ret < 0)
                         return ret;
                 }
 
-                skip_mb:
                 m->idsp.idct_put(frame->data[0] + y * frame->linesize[0] + x,
                                  frame->linesize[0], block[0]);
                 m->idsp.idct_put(frame->data[0] + y * frame->linesize[0] + x + 8,
