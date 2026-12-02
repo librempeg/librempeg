@@ -66,6 +66,7 @@ static int rsd_read_header(AVFormatContext *s)
     avio_skip(pb, 3); // "RSD"
     version = avio_r8(pb) - '0';
 
+    st->start_time = 0;
     par = st->codecpar;
     par->codec_type = AVMEDIA_TYPE_AUDIO;
     par->codec_tag  = avio_rl32(pb);

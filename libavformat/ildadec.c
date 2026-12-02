@@ -69,6 +69,7 @@ static int read_header(AVFormatContext *avctx)
     if (!st)
         return AVERROR(ENOMEM);
 
+    st->start_time = 0;
     st->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
     st->codecpar->codec_id   = AV_CODEC_ID_ILDA;
     st->codecpar->width      = s->width;

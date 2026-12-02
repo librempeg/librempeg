@@ -54,6 +54,7 @@
 #include "libavutil/timecode.h"
 #include "libavutil/uuid.h"
 #include "libavcodec/ac3tab.h"
+#include "libavcodec/dca.h"
 #include "libavcodec/exif.h"
 #include "libavcodec/flac.h"
 #include "libavcodec/hevc/hevc.h"
@@ -71,7 +72,10 @@
 #include "riff.h"
 #include "isom.h"
 #include "libavcodec/get_bits.h"
+#include "libavcodec/opus/parse.h"
 #include "libavcodec/opus/tab.h"
+#include "libavcodec/vorbis_parser.h"
+#include "libavcodec/xiph.h"
 #include "id3v1.h"
 #include "mov_chan.h"
 #include "replaygain.h"
@@ -3224,7 +3228,7 @@ static int mov_parse_stsd_audio(MOVContext *c, AVIOContext *pb,
         sc->bytes_per_frame   = 1 * st->codecpar->ch_layout.nb_channels;
         break;
     case AV_CODEC_ID_ADPCM_IMA_QT:
-        sc->samples_per_frame = 64;
+        sc->samples_per_frame = st->codecpar->frame_size = 64;
         sc->bytes_per_frame   = 34 * st->codecpar->ch_layout.nb_channels;
         break;
     case AV_CODEC_ID_GSM:
@@ -3333,6 +3337,35 @@ static int mov_parse_stsd_data(MOVContext *c, AVIOContext *pb,
     return 0;
 }
 
+#define VORBIS_ID_HEADER_SIZE 30
+
+/**
+ * Prepare reading the decoded length of Vorbis packets, which depends on
+ * the setup header of their sample description.
+ */
+static int mov_init_vorbis_parse(MOVStreamContext *sc)
+{
+    sc->vorbis = av_calloc(sc->stsd_count, sizeof(*sc->vorbis));
+    if (!sc->vorbis)
+        return AVERROR(ENOMEM);
+    // The packets of a description that cannot be read are left untrimmed.
+    for (int i = 0; i < sc->stsd_count; i++) {
+        const uint8_t *header[3];
+        int header_len[3];
+        MOVVorbisDescription *desc = &sc->vorbis[i];
+
+        if (avpriv_split_xiph_headers(sc->extradata[i], sc->extradata_size[i],
+                                      VORBIS_ID_HEADER_SIZE, header,
+                                      header_len) < 0 ||
+            header_len[0] < VORBIS_ID_HEADER_SIZE)
+            continue;
+        desc->parse = av_vorbis_parse_init(sc->extradata[i],
+                                           sc->extradata_size[i]);
+        desc->sample_rate = AV_RL32(header[0] + 12);
+    }
+    return 0;
+}
+
 static int mov_finalize_stsd_codec(MOVContext *c, AVIOContext *pb,
                                    AVStream *st, MOVStreamContext *sc)
 {
@@ -3432,6 +3465,8 @@ static int mov_finalize_stsd_codec(MOVContext *c, AVIOContext *pb,
     case AV_CODEC_ID_H264:
         sti->need_parsing = AVSTREAM_PARSE_HEADERS;
         break;
+    case AV_CODEC_ID_VORBIS:
+        return mov_init_vorbis_parse(sc);
     default:
         break;
     }
@@ -3477,6 +3512,13 @@ static int mov_finalize_stsd_entry(MOVContext *c, AVStream *st)
             if (ret < 0)
                return ret;
         }
+        break;
+    case AV_CODEC_ID_DVVIDEO:
+        /* The 1080p DVCPRO HD tags signal progressive scan without a fiel atom. */
+        if (st->codecpar->field_order == AV_FIELD_UNKNOWN &&
+            (st->codecpar->codec_tag == MKTAG('d', 'v', 'h', '2') ||
+             st->codecpar->codec_tag == MKTAG('d', 'v', 'h', '3')))
+            st->codecpar->field_order = AV_FIELD_PROGRESSIVE;
         break;
     default:
         break;
@@ -4159,6 +4201,7 @@ static int mov_read_ctts(MOVContext *c, AVIOContext *pb, MOVAtom atom)
     if (entries >= UINT_MAX / sizeof(*sc->ctts_data))
         return AVERROR_INVALIDDATA;
     av_freep(&sc->ctts_data);
+    sc->ctts_allocated_size = 0;
     sc->ctts_data = av_fast_realloc(NULL, &sc->ctts_allocated_size, entries * sizeof(*sc->ctts_data));
     if (!sc->ctts_data)
         return AVERROR(ENOMEM);
@@ -4632,6 +4675,9 @@ static void mov_current_sample_dec(MOVStreamContext *sc)
 static void mov_current_sample_set(MOVStreamContext *sc, int current_sample)
 {
     int64_t range_size;
+
+    // Do not carry Vorbis block history across a seek.
+    sc->vorbis_next_index = -1;
 
     sc->current_sample = current_sample;
     sc->current_index = current_sample;
@@ -9182,6 +9228,100 @@ static int cenc_filter(MOVContext *mov, AVStream* st, MOVStreamContext *sc, AVPa
     return 0;
 }
 
+/**
+ * @return the decoded length of a DTS packet from its core frame header, or
+ *         0 without one
+ */
+static int64_t mov_dts_packet_samples(AVStream *st, const AVPacket *pkt)
+{
+    uint8_t hdr[DCA_CORE_FRAME_HEADER_SIZE + AV_INPUT_BUFFER_PADDING_SIZE] = { 0 };
+    DCACoreFrameHeader h;
+    int ret;
+
+    if (pkt->size < DCA_CORE_FRAME_HEADER_SIZE)
+        return 0;
+    ret = avpriv_dca_convert_bitstream(pkt->data, DCA_CORE_FRAME_HEADER_SIZE,
+                                       hdr, DCA_CORE_FRAME_HEADER_SIZE);
+    if (ret < 0 || avpriv_dca_parse_core_frame_header(&h, hdr, ret) < 0)
+        return 0;
+    // The decoder can output an extension such as X96 at another rate than
+    // the core's. A core at the stream rate is assumed to decode at it.
+    if (ff_dca_sample_rates[h.sr_code] != st->codecpar->sample_rate)
+        return 0;
+    return h.npcmblocks * DCA_PCMBLOCK_SAMPLES;
+}
+
+/**
+ * @return the decoded length of a packet, in samples, read from its payload,
+ *         or 0 when unknown
+ */
+static int64_t mov_packet_samples(AVStream *st, const AVPacket *pkt,
+                                  int64_t current_index)
+{
+    MOVStreamContext *sc = st->priv_data;
+    MOVVorbisDescription *vorbis;
+    int samples, flags = 0;
+
+    switch (st->codecpar->codec_id) {
+    case AV_CODEC_ID_OPUS:
+        samples = ff_opus_packet_samples(pkt->data, pkt->size);
+        return samples > 0 ? av_rescale(samples, st->codecpar->sample_rate,
+                                        OPUS_TIMESTAMP_RATE) : 0;
+    case AV_CODEC_ID_VORBIS:
+        // The sample description of the packet, also after a seek.
+        if (!sc->vorbis || sc->last_stsd_index >= sc->stsd_count)
+            return 0;
+        vorbis = &sc->vorbis[sc->last_stsd_index];
+        if (!vorbis->parse)
+            return 0;
+        // A skipped packet leaves the preceding block size unknown.
+        if (sc->vorbis_next_index != current_index)
+            av_vorbis_parse_reset(vorbis->parse);
+        // Header packets are not audio and have no length.
+        samples = av_vorbis_parse_frame_flags(vorbis->parse, pkt->data,
+                                              pkt->size, &flags);
+        sc->vorbis_next_index = samples > 0 ? current_index + 1 : -1;
+        // The decoder can reload the configuration from in-band headers.
+        if (flags & (VORBIS_FLAG_HEADER | VORBIS_FLAG_SETUP)) {
+            av_vorbis_parse_free(&vorbis->parse);
+            return 0;
+        }
+        // The generic trim and its boundaries use the stream sample rate.
+        if (vorbis->sample_rate != st->codecpar->sample_rate)
+            return 0;
+        return FFMAX(samples, 0);
+    case AV_CODEC_ID_DTS:
+        // The frame size from the ddts box applies first.
+        return st->codecpar->frame_size > 0 ? 0
+                                            : mov_dts_packet_samples(st, pkt);
+    default:
+        return 0;
+    }
+}
+
+/**
+ * Apply the end trim with the decoded length of the packet, for codecs
+ * whose length is only in the payload.
+ */
+static int mov_end_trim(AVStream *st, AVPacket *pkt, int64_t current_index)
+{
+    int64_t samples;
+
+    // Without a decryption key, the payload is still encrypted.
+    if (st->codecpar->codec_type != AVMEDIA_TYPE_AUDIO ||
+        av_packet_get_side_data(pkt, AV_PKT_DATA_ENCRYPTION_INFO, NULL))
+        return 0;
+
+    // Without a discard range, no packet is trimmed. The length of a
+    // Vorbis packet depends on the one before, so keep reading those.
+    if (!ffstream(st)->first_discard_sample &&
+        st->codecpar->codec_id != AV_CODEC_ID_VORBIS)
+        return 0;
+
+    samples = mov_packet_samples(st, pkt, current_index);
+    return samples > 0 ? ff_end_trim_packet(st, pkt, samples) : 0;
+}
+
 static int mov_read_dops(MOVContext *c, AVIOContext *pb, MOVAtom atom)
 {
     const int OPUS_SEEK_PREROLL_MS = 80;
@@ -11161,6 +11301,11 @@ static void mov_free_stream_context(AVFormatContext *s, AVStream *st)
         av_freep(&sc->tref_tags[i].id);
     av_freep(&sc->tref_tags);
 
+    if (sc->vorbis)
+        for (int i = 0; i < sc->stsd_count; i++)
+            av_vorbis_parse_free(&sc->vorbis[i].parse);
+    av_freep(&sc->vorbis);
+
     if (sc->extradata)
         for (int i = 0; i < sc->stsd_count; i++)
             av_free(sc->extradata[i]);
@@ -13062,6 +13207,10 @@ static int mov_change_extradata(AVStream *st, AVPacket *pkt)
     /* Save the current index. */
     sc->last_stsd_index = sc->stsc_data[sc->stsc_index].id - 1;
 
+    /* The last packet read with this description need not be the preceding packet. */
+    if (sc->vorbis && sc->vorbis[sc->last_stsd_index].parse)
+        av_vorbis_parse_reset(sc->vorbis[sc->last_stsd_index].parse);
+
     /* Notify the decoder that extradata changed. */
     extradata_size = sc->extradata_size[sc->last_stsd_index];
     extradata = sc->extradata[sc->last_stsd_index];
@@ -13446,7 +13595,7 @@ static int mov_read_packet(AVFormatContext *s, AVPacket *pkt)
         return ret;
     }
 
-    return 0;
+    return mov_end_trim(st, pkt, current_index);
 }
 
 static int mov_seek_fragment(AVFormatContext *s, AVStream *st, int64_t timestamp)
