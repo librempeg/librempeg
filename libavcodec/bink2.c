@@ -204,8 +204,8 @@ static int bink2_decode_frame(AVCodecContext *avctx, AVFrame *frame,
         dst[3] = frame->data[3] + c->slice_height[i]   * stride[3];
     }
 
-    if (c->version > 'f')
-        bink2g_loop_filter(c, frame, c->has_alpha && !(c->frame_flags & 0x80000));
+    if (c->version >= 'f')
+        bink2_loop_filter(c, frame, c->has_alpha && !(c->frame_flags & 0x80000));
 
     if (is_kf)
         frame->flags |= AV_FRAME_FLAG_KEY;

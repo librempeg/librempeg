@@ -1667,10 +1667,132 @@ static void bink2g_filter_edges(Bink2Context *c, uint8_t *data, int stride,
     }
 }
 
+static const struct { uint8_t n, idx[8]; float w[8]; } bink2f_smooth_taps[64] = {
+    { 4, { 0, 3, 1, 4 }, { 0x1.8b0a3ap-6f, 0x1.f91638p-6f, 0x1.f91638p-6f, 0x1.41ace6p-5f } },
+    { 4, { 0, 3, 1, 4 }, { 0x1.1fd098p-6f, 0x1.723578p-6f, 0x1.3227eep-5f, 0x1.851d46p-5f } },
+    { 4, { 0, 3, 1, 4 }, { 0x1.7a1c14p-7f, 0x1.eafa6ep-7f, 0x1.638934p-5f, 0x1.c37968p-5f } },
+    { 6, { 0, 3, 1, 4, 2, 5 }, { 0x1.a19d1ap-8f, 0x1.136638p-7f, 0x1.7a1c14p-5f, 0x1.de900cp-5f, 0x1.3c082ep-9f, 0x1.ace688p-9f } },
+    { 6, { 0, 3, 1, 4, 2, 5 }, { 0x1.3c082ep-9f, 0x1.ace688p-9f, 0x1.7a1c14p-5f, 0x1.de900cp-5f, 0x1.a19d1ap-8f, 0x1.136638p-7f } },
+    { 4, { 1, 4, 2, 5 }, { 0x1.638934p-5f, 0x1.c37968p-5f, 0x1.7a1c14p-7f, 0x1.eafa6ep-7f } },
+    { 4, { 1, 4, 2, 5 }, { 0x1.3227eep-5f, 0x1.851d46p-5f, 0x1.1fd098p-6f, 0x1.723578p-6f } },
+    { 4, { 1, 4, 2, 5 }, { 0x1.f91638p-6f, 0x1.41ace6p-5f, 0x1.8b0a3ap-6f, 0x1.f91638p-6f } },
+    { 4, { 0, 3, 1, 4 }, { 0x1.1fd098p-6f, 0x1.3227eep-5f, 0x1.723578p-6f, 0x1.851d46p-5f } },
+    { 4, { 0, 3, 1, 4 }, { 0x1.9f5b36p-7f, 0x1.c25876p-6f, 0x1.c25876p-6f, 0x1.d618fap-5f } },
+    { 4, { 0, 3, 1, 4 }, { 0x1.0ca08ep-7f, 0x1.2c3afap-6f, 0x1.05dae6p-5f, 0x1.1093dcp-4f } },
+    { 6, { 0, 3, 1, 4, 2, 5 }, { 0x1.20f18ap-8f, 0x1.53bcp-7f, 0x1.17e9fep-5f, 0x1.206112p-4f, 0x1.9f5b36p-10f, 0x1.0ca08ep-8f } },
+    { 6, { 0, 3, 1, 4, 2, 5 }, { 0x1.9f5b36p-10f, 0x1.0ca08ep-8f, 0x1.17e9fep-5f, 0x1.206112p-4f, 0x1.20f18ap-8f, 0x1.53bcp-7f } },
+    { 4, { 1, 4, 2, 5 }, { 0x1.05dae6p-5f, 0x1.1093dcp-4f, 0x1.0ca08ep-7f, 0x1.2c3afap-6f } },
+    { 4, { 1, 4, 2, 5 }, { 0x1.c25876p-6f, 0x1.d618fap-5f, 0x1.9f5b36p-7f, 0x1.c25876p-6f } },
+    { 4, { 1, 4, 2, 5 }, { 0x1.723578p-6f, 0x1.851d46p-5f, 0x1.1fd098p-6f, 0x1.3227eep-5f } },
+    { 4, { 0, 3, 1, 4 }, { 0x1.7a1c14p-7f, 0x1.638934p-5f, 0x1.eafa6ep-7f, 0x1.c37968p-5f } },
+    { 4, { 0, 3, 1, 4 }, { 0x1.0ca08ep-7f, 0x1.05dae6p-5f, 0x1.2c3afap-6f, 0x1.1093dcp-4f } },
+    { 4, { 0, 3, 1, 4 }, { 0x1.529b0ep-8f, 0x1.5de47ep-6f, 0x1.5de47ep-6f, 0x1.3c082ep-4f } },
+    { 6, { 0, 3, 1, 4, 2, 5 }, { 0x1.5ba29ap-9f, 0x1.8d4c1ep-7f, 0x1.78fb22p-6f, 0x1.4e1748p-4f, 0x1.c37968p-11f, 0x1.3c082ep-8f } },
+    { 6, { 0, 3, 1, 4, 2, 5 }, { 0x1.c37968p-11f, 0x1.3c082ep-8f, 0x1.78fb22p-6f, 0x1.4e1748p-4f, 0x1.5ba29ap-9f, 0x1.8d4c1ep-7f } },
+    { 4, { 1, 4, 2, 5 }, { 0x1.5de47ep-6f, 0x1.3c082ep-4f, 0x1.529b0ep-8f, 0x1.5de47ep-6f } },
+    { 4, { 1, 4, 2, 5 }, { 0x1.2c3afap-6f, 0x1.1093dcp-4f, 0x1.0ca08ep-7f, 0x1.05dae6p-5f } },
+    { 4, { 1, 4, 2, 5 }, { 0x1.eafa6ep-7f, 0x1.c37968p-5f, 0x1.7a1c14p-7f, 0x1.638934p-5f } },
+    { 6, { 0, 3, 6, 1, 4, 7 }, { 0x1.a19d1ap-8f, 0x1.7a1c14p-5f, 0x1.3c082ep-9f, 0x1.136638p-7f, 0x1.de900cp-5f, 0x1.ace688p-9f } },
+    { 6, { 0, 3, 6, 1, 4, 7 }, { 0x1.20f18ap-8f, 0x1.17e9fep-5f, 0x1.9f5b36p-10f, 0x1.53bcp-7f, 0x1.206112p-4f, 0x1.0ca08ep-8f } },
+    { 6, { 0, 3, 6, 1, 4, 7 }, { 0x1.5ba29ap-9f, 0x1.78fb22p-6f, 0x1.c37968p-11f, 0x1.8d4c1ep-7f, 0x1.4e1748p-4f, 0x1.3c082ep-8f } },
+    { 8, { 0, 3, 6, 1, 4, 7, 2, 5 }, { 0x1.450fbcp-10f, 0x1.b16a5p-7f, 0x1.450fbcp-12f, 0x1.b16a5p-7f, 0x1.60266p-4f, 0x1.60266p-8f, 0x1.450fbcp-12f, 0x1.60266p-8f } },
+    { 8, { 0, 3, 1, 4, 7, 2, 5, 8 }, { 0x1.450fbcp-12f, 0x1.60266p-8f, 0x1.b16a5p-7f, 0x1.60266p-4f, 0x1.60266p-8f, 0x1.450fbcp-10f, 0x1.b16a5p-7f, 0x1.450fbcp-12f } },
+    { 6, { 1, 4, 7, 2, 5, 8 }, { 0x1.8d4c1ep-7f, 0x1.4e1748p-4f, 0x1.3c082ep-8f, 0x1.5ba29ap-9f, 0x1.78fb22p-6f, 0x1.c37968p-11f } },
+    { 6, { 1, 4, 7, 2, 5, 8 }, { 0x1.53bcp-7f, 0x1.206112p-4f, 0x1.0ca08ep-8f, 0x1.20f18ap-8f, 0x1.17e9fep-5f, 0x1.9f5b36p-10f } },
+    { 6, { 1, 4, 7, 2, 5, 8 }, { 0x1.136638p-7f, 0x1.de900cp-5f, 0x1.ace688p-9f, 0x1.a19d1ap-8f, 0x1.7a1c14p-5f, 0x1.3c082ep-9f } },
+    { 6, { 0, 3, 6, 1, 4, 7 }, { 0x1.3c082ep-9f, 0x1.7a1c14p-5f, 0x1.a19d1ap-8f, 0x1.ace688p-9f, 0x1.de900cp-5f, 0x1.136638p-7f } },
+    { 6, { 0, 3, 6, 1, 4, 7 }, { 0x1.9f5b36p-10f, 0x1.17e9fep-5f, 0x1.20f18ap-8f, 0x1.0ca08ep-8f, 0x1.206112p-4f, 0x1.53bcp-7f } },
+    { 6, { 0, 3, 6, 1, 4, 7 }, { 0x1.c37968p-11f, 0x1.78fb22p-6f, 0x1.5ba29ap-9f, 0x1.3c082ep-8f, 0x1.4e1748p-4f, 0x1.8d4c1ep-7f } },
+    { 8, { 0, 3, 6, 1, 4, 7, 5, 8 }, { 0x1.450fbcp-12f, 0x1.b16a5p-7f, 0x1.450fbcp-10f, 0x1.60266p-8f, 0x1.60266p-4f, 0x1.b16a5p-7f, 0x1.60266p-8f, 0x1.450fbcp-12f } },
+    { 8, { 6, 3, 1, 4, 7, 2, 5, 8 }, { 0x1.450fbcp-12f, 0x1.60266p-8f, 0x1.60266p-8f, 0x1.60266p-4f, 0x1.b16a5p-7f, 0x1.450fbcp-12f, 0x1.b16a5p-7f, 0x1.450fbcp-10f } },
+    { 6, { 1, 4, 7, 2, 5, 8 }, { 0x1.3c082ep-8f, 0x1.4e1748p-4f, 0x1.8d4c1ep-7f, 0x1.c37968p-11f, 0x1.78fb22p-6f, 0x1.5ba29ap-9f } },
+    { 6, { 1, 4, 7, 2, 5, 8 }, { 0x1.0ca08ep-8f, 0x1.206112p-4f, 0x1.53bcp-7f, 0x1.9f5b36p-10f, 0x1.17e9fep-5f, 0x1.20f18ap-8f } },
+    { 6, { 1, 4, 7, 2, 5, 8 }, { 0x1.ace688p-9f, 0x1.de900cp-5f, 0x1.136638p-7f, 0x1.3c082ep-9f, 0x1.7a1c14p-5f, 0x1.a19d1ap-8f } },
+    { 4, { 6, 3, 4, 7 }, { 0x1.7a1c14p-7f, 0x1.638934p-5f, 0x1.c37968p-5f, 0x1.eafa6ep-7f } },
+    { 4, { 6, 3, 4, 7 }, { 0x1.0ca08ep-7f, 0x1.05dae6p-5f, 0x1.1093dcp-4f, 0x1.2c3afap-6f } },
+    { 4, { 6, 3, 4, 7 }, { 0x1.529b0ep-8f, 0x1.5de47ep-6f, 0x1.3c082ep-4f, 0x1.5de47ep-6f } },
+    { 6, { 6, 3, 4, 7, 5, 8 }, { 0x1.5ba29ap-9f, 0x1.8d4c1ep-7f, 0x1.4e1748p-4f, 0x1.78fb22p-6f, 0x1.3c082ep-8f, 0x1.c37968p-11f } },
+    { 6, { 6, 3, 4, 7, 5, 8 }, { 0x1.c37968p-11f, 0x1.3c082ep-8f, 0x1.4e1748p-4f, 0x1.78fb22p-6f, 0x1.8d4c1ep-7f, 0x1.5ba29ap-9f } },
+    { 4, { 4, 7, 5, 8 }, { 0x1.3c082ep-4f, 0x1.5de47ep-6f, 0x1.5de47ep-6f, 0x1.529b0ep-8f } },
+    { 4, { 4, 7, 5, 8 }, { 0x1.1093dcp-4f, 0x1.2c3afap-6f, 0x1.05dae6p-5f, 0x1.0ca08ep-7f } },
+    { 4, { 4, 7, 5, 8 }, { 0x1.c37968p-5f, 0x1.eafa6ep-7f, 0x1.638934p-5f, 0x1.7a1c14p-7f } },
+    { 4, { 6, 3, 4, 7 }, { 0x1.1fd098p-6f, 0x1.3227eep-5f, 0x1.851d46p-5f, 0x1.723578p-6f } },
+    { 4, { 6, 3, 4, 7 }, { 0x1.9f5b36p-7f, 0x1.c25876p-6f, 0x1.d618fap-5f, 0x1.c25876p-6f } },
+    { 4, { 6, 3, 4, 7 }, { 0x1.0ca08ep-7f, 0x1.2c3afap-6f, 0x1.1093dcp-4f, 0x1.05dae6p-5f } },
+    { 6, { 6, 3, 4, 7, 5, 8 }, { 0x1.20f18ap-8f, 0x1.53bcp-7f, 0x1.206112p-4f, 0x1.17e9fep-5f, 0x1.0ca08ep-8f, 0x1.9f5b36p-10f } },
+    { 6, { 6, 3, 4, 7, 5, 8 }, { 0x1.9f5b36p-10f, 0x1.0ca08ep-8f, 0x1.206112p-4f, 0x1.17e9fep-5f, 0x1.53bcp-7f, 0x1.20f18ap-8f } },
+    { 4, { 4, 7, 5, 8 }, { 0x1.1093dcp-4f, 0x1.05dae6p-5f, 0x1.2c3afap-6f, 0x1.0ca08ep-7f } },
+    { 4, { 4, 7, 5, 8 }, { 0x1.d618fap-5f, 0x1.c25876p-6f, 0x1.c25876p-6f, 0x1.9f5b36p-7f } },
+    { 4, { 4, 7, 5, 8 }, { 0x1.851d46p-5f, 0x1.723578p-6f, 0x1.3227eep-5f, 0x1.1fd098p-6f } },
+    { 4, { 6, 3, 4, 7 }, { 0x1.8b0a3ap-6f, 0x1.f91638p-6f, 0x1.41ace6p-5f, 0x1.f91638p-6f } },
+    { 4, { 6, 3, 4, 7 }, { 0x1.1fd098p-6f, 0x1.723578p-6f, 0x1.851d46p-5f, 0x1.3227eep-5f } },
+    { 4, { 6, 3, 4, 7 }, { 0x1.7a1c14p-7f, 0x1.eafa6ep-7f, 0x1.c37968p-5f, 0x1.638934p-5f } },
+    { 6, { 6, 3, 4, 7, 5, 8 }, { 0x1.a19d1ap-8f, 0x1.136638p-7f, 0x1.de900cp-5f, 0x1.7a1c14p-5f, 0x1.ace688p-9f, 0x1.3c082ep-9f } },
+    { 6, { 6, 3, 4, 7, 5, 8 }, { 0x1.3c082ep-9f, 0x1.ace688p-9f, 0x1.de900cp-5f, 0x1.7a1c14p-5f, 0x1.136638p-7f, 0x1.a19d1ap-8f } },
+    { 4, { 4, 7, 5, 8 }, { 0x1.c37968p-5f, 0x1.638934p-5f, 0x1.eafa6ep-7f, 0x1.7a1c14p-7f } },
+    { 4, { 4, 7, 5, 8 }, { 0x1.851d46p-5f, 0x1.3227eep-5f, 0x1.723578p-6f, 0x1.1fd098p-6f } },
+    { 4, { 4, 7, 5, 8 }, { 0x1.41ace6p-5f, 0x1.f91638p-6f, 0x1.f91638p-6f, 0x1.8b0a3ap-6f } },
+};
+
+#define B2W16(v) ((int16_t)(v))
+
+static int bink2f_smooth_pick(int n, int centre, int thr, int fallback)
+{
+    int d = FFABS(B2W16(centre - n));
+    if (d == 0x8000)
+        d = -0x8000;
+    return thr > d ? n & 0x1FFF : fallback;
+}
+
+static void bink2f_smooth_select(const uint16_t nb[3][3], int thr, int v[9])
+{
+    int ctr = nb[1][1], c = ctr & 0x1FFF;
+    v[4] = c;
+    v[3] = bink2f_smooth_pick(nb[1][0], ctr, thr, c);
+    v[5] = bink2f_smooth_pick(nb[1][2], ctr, thr, c);
+    v[1] = bink2f_smooth_pick(nb[0][1], ctr, thr, c);
+    v[7] = bink2f_smooth_pick(nb[2][1], ctr, thr, c);
+    v[0] = bink2f_smooth_pick(nb[0][0], ctr, thr, v[3]);
+    v[2] = bink2f_smooth_pick(nb[0][2], ctr, thr, v[5]);
+    v[6] = bink2f_smooth_pick(nb[2][0], ctr, thr, v[3]);
+    v[8] = bink2f_smooth_pick(nb[2][2], ctr, thr, v[5]);
+}
+
+static void bink2f_dc_smooth_block(uint8_t *dst, int stride, const uint16_t *info,
+                                   int info_stride, int bx, int by, int bw, int bh,
+                                   int thr)
+{
+    uint16_t g[3][3] = { 0 };
+    int v[9];
+
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            g[dy + 1][dx + 1] = -1;
+            if (bx + dx >= 0 && bx + dx < bw && by + dy >= 0 && by + dy < bh) {
+                const uint16_t n = info[dy * info_stride + dx];
+
+                g[dy + 1][dx + 1] = n;
+            }
+        }
+    }
+
+    bink2f_smooth_select(g, thr, v);
+
+    for (int i = 0; i < 64; i++) {
+        float acc = v[bink2f_smooth_taps[i].idx[0]] * bink2f_smooth_taps[i].w[0];
+        for (int k = 1; k < bink2f_smooth_taps[i].n; k++) {
+            float t = v[bink2f_smooth_taps[i].idx[k]] * bink2f_smooth_taps[i].w[k];
+            acc += t;
+        }
+        acc += 0.49999991f;
+        dst[(i >> 3) * stride + (i & 7)] = av_clip_uint8((int)acc);
+    }
+}
+
 /* In-loop filter, run on the whole frame after all slices: smoothing of flat
  * intra blocks, then vertical and horizontal 8x8 block edges. The result is
  * both the output and the reference for the next frame. */
-static void bink2g_loop_filter(Bink2Context *c, AVFrame *frame, int has_alpha)
+static void bink2_loop_filter(Bink2Context *c, AVFrame *frame, int has_alpha)
 {
     const int thr = (c->frame_flags & 0xFF) * 8;
 
@@ -1688,9 +1810,15 @@ static void bink2g_loop_filter(Bink2Context *c, AVFrame *frame, int has_alpha)
             for (int bx = 0; bx < bw; bx++) {
                 const uint16_t *bi = info + by * info_stride + bx;
 
-                if ((*bi & 0xE000) == 0xE000)
-                    bink2g_dc_smooth_block(data + by * 8 * stride + bx * 8, stride,
-                                           bi, info_stride, bx, by, bw, bh, thr);
+                if ((*bi & 0xE000) == 0xE000) {
+                    if (c->frame_flags & 0x2000) {
+                        bink2g_dc_smooth_block(data + by * 8 * stride + bx * 8, stride,
+                                               bi, info_stride, bx, by, bw, bh, thr);
+                    } else {
+                        bink2f_dc_smooth_block(data + by * 8 * stride + bx * 8, stride,
+                                               bi, info_stride, bx, by, bw, bh, thr);
+                    }
+                }
             }
         }
 
