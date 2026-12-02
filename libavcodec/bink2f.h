@@ -459,13 +459,16 @@ static void bink2f_decode_dc(Bink2Context *c, GetBitContext *gb, float *dc,
 
 static int bink2f_decode_ac(GetBitContext *gb, const uint8_t *scan,
                             float block[4][64], unsigned cbp,
-                            float q, const int32_t qmat[64])
+                            float q, const int32_t qmat[64],
+                            uint16_t ac_class[4])
 {
     int idx, next, val, skip;
     VLC *val_vlc, *skip_vlc;
 
     for (int i = 0; i < 4; i++, cbp >>= 1) {
         memset(block[i], 0, sizeof(**block) * 64);
+
+        ac_class[i] = 0;
 
         if (!(cbp & 1))
             continue;
@@ -491,6 +494,8 @@ static int bink2f_decode_ac(GetBitContext *gb, const uint8_t *scan,
                 }
                 if (get_bits1(gb))
                     val = -val;
+
+                ac_class[i]++;
             }
 
             block[i][scan[idx]] = val * q * av_int2float(qmat[(scan[idx]/8) + (scan[idx]&7)*8]);
@@ -511,7 +516,17 @@ static int bink2f_decode_ac(GetBitContext *gb, const uint8_t *scan,
         }
     }
 
+    for (int i = 0; i < 4; i++) {
+        ac_class[i] = (ac_class[i] < 8) + (ac_class[i] < 4) + (ac_class[i] == 0);
+        ac_class[i] <<= 13;
+    }
+
     return 0;
+}
+
+static void bink2f_set_block_info(Bink2Context *c, int bx, int by, int info)
+{
+    c->block_info[c->comp][by * c->block_info_stride[c->comp] + bx] = info;
 }
 
 static int bink2f_decode_intra_luma(Bink2Context *c,
@@ -535,15 +550,21 @@ static int bink2f_decode_intra_luma(Bink2Context *c,
     bink2f_decode_dc(c, gb, dc, 1, q, 0, 2047, flags);
 
     for (int i = 0; i < 4; i++) {
+        uint16_t ac_class[4] = { 0 };
+
         ret = bink2f_decode_ac(gb, bink2f_luma_scan, block, cbp >> (4 * i),
-                               bink2f_ac_quant[q], bink2f_luma_intra_qmat);
+                               bink2f_ac_quant[q], bink2f_luma_intra_qmat, ac_class);
         if (ret < 0)
             return ret;
 
         for (int j = 0; j < 4; j++) {
+            const int pos = luma_repos[i * 4 + j];
+
             block[j][0] = dc[i * 4 + j] * 0.125f;
             bink2f_idct_put(dst + (luma_repos[i*4+j]&3) * 8 +
                             (luma_repos[i*4+j]>>2) * 8 * stride, stride, block[j]);
+            bink2f_set_block_info(c, c->mb_pos * 4 + (pos & 3), c->mb_y * 4 + (pos >> 2),
+                                  0x8000 | ac_class[j] | ((int)dc[i * 4 + j] & 0x1FFF));
         }
     }
 
@@ -558,6 +579,7 @@ static int bink2f_decode_intra_chroma(Bink2Context *c,
 {
     GetBitContext *gb = &c->gb;
     float *dc = c->current_dc[c->mb_pos].dc[c->comp];
+    uint16_t ac_class[4] = { 0 };
     int q, dq, ret;
     unsigned cbp;
 
@@ -571,13 +593,15 @@ static int bink2f_decode_intra_chroma(Bink2Context *c,
     bink2f_decode_dc(c, gb, dc, 0, q, 0, 2047, flags);
 
     ret = bink2f_decode_ac(gb, bink2f_chroma_scan, block, cbp,
-                           bink2f_ac_quant[q], bink2f_chroma_qmat);
+                           bink2f_ac_quant[q], bink2f_chroma_qmat, ac_class);
     if (ret < 0)
         return ret;
 
     for (int j = 0; j < 4; j++) {
         block[j][0] = dc[j] * 0.125f;
         bink2f_idct_put(dst + (j & 1) * 8 + (j >> 1) * 8 * stride, stride, block[j]);
+        bink2f_set_block_info(c, c->mb_pos * 2 + (j & 1), c->mb_y * 2 + (j >> 1),
+                              0x8000 | ac_class[j] | ((int)dc[j] & 0x1FFF));
     }
 
     return 0;
@@ -604,8 +628,10 @@ static int bink2f_decode_inter_luma(Bink2Context *c,
     bink2f_decode_dc(c, gb, dc, 1, q, -1023, 1023, 0xA8);
 
     for (int i = 0; i < 4; i++) {
+        uint16_t ac_class[4] = { 0 };
+
         bink2f_decode_ac(gb, bink2f_luma_scan, block, cbp >> (i * 4),
-                         bink2f_ac_quant[q], bink2f_luma_inter_qmat);
+                         bink2f_ac_quant[q], bink2f_luma_inter_qmat, ac_class);
         for (int j = 0; j < 4; j++) {
             block[j][0] = dc[i * 4 + j] * 0.125f;
             bink2f_idct_add(dst + (luma_repos[i*4+j]&3) * 8 +
@@ -625,6 +651,7 @@ static int bink2f_decode_inter_chroma(Bink2Context *c,
 {
     GetBitContext *gb = &c->gb;
     float *dc = c->current_dc[c->mb_pos].dc[c->comp];
+    uint16_t ac_class[4] = { 0 };
     unsigned cbp;
     int q, dq;
 
@@ -638,7 +665,7 @@ static int bink2f_decode_inter_chroma(Bink2Context *c,
     bink2f_decode_dc(c, gb, dc, 0, 0, -1023, 1023, 0xA8);
 
     bink2f_decode_ac(gb, bink2f_chroma_scan, block, cbp,
-                     bink2f_ac_quant[q], bink2f_chroma_qmat);
+                     bink2f_ac_quant[q], bink2f_chroma_qmat, ac_class);
 
     for (int i = 0; i < 4; i++) {
         block[i][0] = dc[i] * 0.125f;
@@ -1086,6 +1113,34 @@ static int bink2f_decode_mv(Bink2Context *c, GetBitContext *gb, int x, int y,
     return 0;
 }
 
+static void bink2f_store_mb_info(Bink2Context *c, int type)
+{
+    const MVectors *mv = &c->current_mv[c->mb_pos].mv;
+    const int has_mv = type == MOTION_BLOCK || type == RESIDUE_BLOCK;
+    const int qx = c->mb_pos * 2, qy = c->mb_y * 2;
+
+    for (int j = 0; j < 4; j++) {
+        int16_t *dst = c->quad_mv[(qy + (j >> 1)) * c->quad_mv_stride + qx + (j & 1)];
+
+        dst[0] = has_mv ? mv->v[j][0] : 0;
+        dst[1] = has_mv ? mv->v[j][1] : 0;
+    }
+
+    if (type == INTRA_BLOCK)
+        return;
+
+    for (int p = 0; p < 4; p += 3) {
+        for (int by = 0; by < 4; by++)
+            memset(c->block_info[p] + (c->mb_y * 4 + by) * c->block_info_stride[p] + c->mb_pos * 4,
+                   0, 4 * sizeof(**c->block_info));
+    }
+    for (int p = 1; p < 3; p++) {
+        for (int by = 0; by < 2; by++)
+            memset(c->block_info[p] + (c->mb_y * 2 + by) * c->block_info_stride[p] + c->mb_pos * 2,
+                   0, 2 * sizeof(**c->block_info));
+    }
+}
+
 static int bink2f_decode_slice(Bink2Context *c,
                                uint8_t *dst[4], int stride[4],
                                uint8_t *src[4], int sstride[4],
@@ -1111,6 +1166,7 @@ static int bink2f_decode_slice(Bink2Context *c,
             int type = is_kf ? INTRA_BLOCK : get_bits(gb, 2);
 
             c->mb_pos = x / 32;
+            c->mb_y = y / 32;
             c->current_dc[c->mb_pos].block_type = type;
             flags = 0;
             if (y == start)
@@ -1236,6 +1292,8 @@ static int bink2f_decode_slice(Bink2Context *c,
             default:
                 return AVERROR_INVALIDDATA;
             }
+
+            bink2f_store_mb_info(c, type);
 
             if (c->current_dc[c->mb_pos].block_type != INTRA_BLOCK) {
                 bink2f_average_luma  (c, x, 0, dst[0], stride[0], c->current_dc[c->mb_pos].dc[0]);
