@@ -27,7 +27,7 @@
 #include "avio_internal.h"
 #include "demux.h"
 #include "internal.h"
-#include "libavcodec/mpeg12dec_export.h"
+//#include "libavcodec/mpeg12dec_export.h"
 #include "libavcodec/packet_internal.h"
 
 /*
@@ -999,7 +999,7 @@ static int square_ps2fmv_read_iq_from_sz(AVFormatContext *s)
 
             AV_WB8(st->codecpar->extradata, 1);
             AV_WB8(st->codecpar->extradata+1, 0);
-            AV_WB8(st->codecpar->extradata+2, 1);
+            AV_WB8(st->codecpar->extradata+2, 2);
             AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+0), 1);
             AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+1), 0);
             AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+0), 1);
@@ -1092,7 +1092,7 @@ static int square_ps2fmv_read_sz_packet(AVFormatContext *s, AVPacket *pkt)
 
                 AV_WB8(st->codecpar->extradata, 1);
                 AV_WB8(st->codecpar->extradata+1, 0);
-                AV_WB8(st->codecpar->extradata+2, 1);
+                AV_WB8(st->codecpar->extradata+2, 2);
             } else {
                 if (!s->streams)
                     return AVERROR_INVALIDDATA;
@@ -1173,18 +1173,11 @@ static int read_packet(AVFormatContext *s, AVPacket *pkt)
             pkt->duration = ps2fmv->block_frames;
             pkt->stream_index = ps2fmv->video_stream_index;
 
+            #if 0
             if (!s->streams)
                 return AVERROR_INVALIDDATA;
             if ((ps2fmv->video_stream_index < 0) | (ps2fmv->video_stream_index > s->nb_streams))
                 return AVERROR_INVALIDDATA;
-
-            #if 0
-            AVStream *st = s->streams[ps2fmv->video_stream_index];
-            #endif
-
-            #if 0
-            ff_ipu_queue_inst_exec_from_start(pkt, (IPUBlockCommand){ IPU_CMD_IDEC }, (IPUIBDECArguments){ 1, 0, 0, 0, 0 }, 0, 0, st->codecpar->width, st->codecpar->height, 1);
-            #endif
 
             uint8_t *ipu_inst_queue = av_packet_new_side_data(pkt, AV_PKT_DATA_NEW_EXTRADATA, sizeof(IPUInstructionQueueContext));
             if (!ipu_inst_queue) {
@@ -1192,8 +1185,15 @@ static int read_packet(AVFormatContext *s, AVPacket *pkt)
                 return AVERROR(ENOMEM);
             }
 
+            /* only "queue" certain IPU instructions when we can't put execute them straight into our IPU decoder. */
             ff_ipu_struct_register_class_info(pkt, "IPUInstructionQueueContext");
             ff_ipu_queue_ctrl_exec(pkt, (IPUControlRegister){ 0, 0, 0, 1, 0, 0, 1, 1 }, 1);
+            #endif
+
+            #if 0
+            AVStream *st = s->streams[ps2fmv->video_stream_index];
+            ff_ipu_queue_inst_exec_from_start(pkt, (IPUBlockCommand){ IPU_CMD_IDEC }, (IPUIBDECArguments){ 1, 0, 0, 0, 0 }, 0, 0, st->codecpar->width, st->codecpar->height, 1);
+            #endif
 
             avio_seek(pb, *(next_block_offset), SEEK_SET);
 
