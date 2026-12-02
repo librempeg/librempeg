@@ -26,8 +26,10 @@
  */
 
 #include "config_components.h"
+#include "mpeg12dec_export.h"
 
 #define UNCHECKED_BITSTREAM_READER 1
+/* ^ triggers 'redefined' warning when get_bits.h is included 16 lines deep */
 #include <inttypes.h>
 #include <stdatomic.h>
 
@@ -134,8 +136,8 @@ static int mpeg_decode_motion(Mpeg12SliceContext *const s, int fcode, int pred)
         }                                                                     \
     } while (0)
 
-static inline int mpeg1_decode_block_inter(Mpeg12SliceContext *const s,
-                                           int16_t *block, int n)
+inline int mpeg1_decode_block_inter(Mpeg12SliceContext *const s,
+                                    int16_t *block, int n)
 {
     int level, i, j, run;
     const uint8_t *const scantable = s->c.intra_scantable.permutated;
@@ -218,8 +220,8 @@ end:
     return 0;
 }
 
-static inline int mpeg2_decode_block_non_intra(Mpeg12SliceContext *const s,
-                                               int16_t *block, int n)
+inline int mpeg2_decode_block_non_intra(Mpeg12SliceContext *const s,
+                                        int16_t *block, int n)
 {
     int level, i, j, run;
     const uint8_t *const scantable = s->c.intra_scantable.permutated;
@@ -303,8 +305,8 @@ end:
     return 0;
 }
 
-static inline int mpeg2_decode_block_intra(Mpeg12SliceContext *const s,
-                                           int16_t *block, int n)
+inline int mpeg2_decode_block_intra(Mpeg12SliceContext *const s,
+                                    int16_t *block, int n)
 {
     int level, dc, diff, i, j, run;
     int component;
@@ -2774,13 +2776,15 @@ const FFCodec ff_mpegvideo_decoder = {
 // (todo) come up with "control"/"command"-like listing extradata system for our IPU codec.
 // this is to better simulate PS2 IPU processing. (getting closer...)
 
-static int ipu_get_macroblock_type(IPUContext *s, int x, int y)
+int ipu_get_macroblock_type(IPUContext *ipu, int x, int y)
 {
-    MPVContext *const m = &s->m.c;
-    GetBitContext *const gb = &s->m.gb;
+    MPVContext *const m = &ipu->m.c;
+    GetBitContext *const gb = &ipu->m.gb;
     int mb_type;
 
-    // taken from lines 443-474 of this file.
+    /* much of the switch-case code here was derived from the mpeg_decode_mb function.
+     * (todo) support P-picture, B-picture, and D-picture, respectively.
+     */
     switch (m->pict_type) {
         case AV_PICTURE_TYPE_I:
             mb_type = get_vlc2(gb, ff_mb_itype_vlc, MB_ITYPE_VLC_BITS, 1);
@@ -3055,6 +3059,58 @@ skip_mb:
     return 0;
 }
 
+static int ipu_decode_frame_squaresoft1(AVCodecContext *avctx, AVFrame *frame)
+{
+    IPUContext *s = avctx->priv_data;
+    int ret;
+
+    if (s->has_ipu_ctrl_byte)
+        return AVERROR_INVALIDDATA;
+    if (s->ipu_variant != IPU_SQUARESOFT1)
+        return AVERROR_INVALIDDATA;
+
+    ff_ipu_ctrl_exec(s, 0x40000000L);
+    ff_ipu_ctrl_exec(s, 0x1200000);
+
+    for (int i = 0, x = 0, y = 0; i < s->macroblocks; i++) {
+        if ((ret = ff_ipu_cmd_exec(s, frame, 0x10010000L, i, x, y)) < 0)
+            return ret;
+
+        x += 16;
+        if (x >= avctx->width) {
+            x = 0;
+            y += 16;
+            if (y >= avctx->height) /* unlikely but just in case */
+                break;
+        }
+    }
+
+    return 0;
+}
+
+static int ipu_decode_frame2(AVCodecContext *avctx, AVFrame *frame)
+{
+    IPUContext *s = avctx->priv_data;
+    int ret;
+
+    s->macroblocks = ((avctx->width/16)+1) * ((avctx->height/16)+1);
+    if (!s->has_ipu_ctrl_byte) {
+        switch (s->ipu_variant) {
+            case IPU_SQUARESOFT1:
+                if ((ret = ipu_decode_frame_squaresoft1(avctx, frame)) < 0)
+                    return ret;
+                break;
+            default:
+                break;
+        }
+    } else {
+        if ((ret = ipu_decode_frame1(avctx, frame)) < 0)
+            return ret;
+    }
+
+    return 0;
+}
+
 static int ipu_decode_frame(AVCodecContext *avctx, AVFrame *frame,
                             int *got_frame, AVPacket *avpkt)
 {
@@ -3062,7 +3118,6 @@ static int ipu_decode_frame(AVCodecContext *avctx, AVFrame *frame,
     MPVContext *m = &s->m.c;
     GetBitContext *const gb = &s->m.gb;
     int ret, skip = 0;
-    int own_ipu_bytecode = 0, has_ipu_ctrl_byte = 0, has_ipu_inst_queue = 0;
 
     // Check for minimal intra MB size (considering mb header, luma & chroma dc VLC, ac EOB VLC)
     if (avpkt->size*8LL < (avctx->width+15)/16 * ((avctx->height+15)/16) * (2LL + 3*4 + 2*2 + 2*6))
@@ -3082,35 +3137,30 @@ static int ipu_decode_frame(AVCodecContext *avctx, AVFrame *frame,
     if (ret < 0)
         return ret;
 
-    if (avctx->extradata) {
-        if (avctx->extradata_size >= IPU_EXTRADATA_SIZE) {
-            own_ipu_bytecode = AV_RB8(avctx->extradata);
-            has_ipu_ctrl_byte = AV_RB8(avctx->extradata+1);
-            s->ipu_variant = (IPUVariantEnum)AV_RB8(avctx->extradata+2);
-            s->has_own_intra_matrix = AV_RB8(avctx->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+0));
-            s->has_own_nonintra_matrix = AV_RB8(avctx->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+0));
+    if (avctx->extradata && (avctx->extradata_size == IPU_EXTRADATA_SIZE)) {
+        s->own_ipu_bytecode = AV_RB8(avctx->extradata);
+        s->has_ipu_ctrl_byte = AV_RB8(avctx->extradata+1);
+        s->ipu_variant = (IPUVariantEnum)AV_RB8(avctx->extradata+2);
+        s->has_own_intra_matrix = AV_RB8(avctx->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+0));
+        s->intra_matrix_changed = AV_RB8(avctx->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+1));
+        if (s->has_own_intra_matrix && !s->intra_matrix_uploaded && !s->intra_matrix_changed) {
             for (int i = 0; i < 64; i++) {
-                if (s->has_own_intra_matrix)
-                    m->intra_matrix[i] = AV_RB8(avctx->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+2)+i);
+                m->intra_matrix[i] = AV_RB8(avctx->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+2)+i);
+            }
+            s->intra_matrix_uploaded = 1;
+        }
+        s->has_own_nonintra_matrix = AV_RB8(avctx->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+0));
+        if (s->has_own_nonintra_matrix && !s->nonintra_matrix_uploaded && !s->nonintra_matrix_changed) {
+            for (int i = 0; i < 64; i++) {
                 if (s->has_own_nonintra_matrix)
                     m->inter_matrix[i] = AV_RB8(avctx->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+2)+i);
             }
+            s->nonintra_matrix_uploaded = 1;
         }
-    } else {
-        own_ipu_bytecode = 0;
-        has_ipu_ctrl_byte = 1;
     }
 
-    if (avpkt->side_data && (avpkt->side_data_elems == 1)) {
-        if (avpkt->side_data[0].data &&
-            (avpkt->side_data[0].type == AV_PKT_DATA_NEW_EXTRADATA) &&
-            (avpkt->side_data[0].size == sizeof(IPUInstructionQueueContext))) {
-            s->ipu_inst_queue = (IPUInstructionQueueContext*)avpkt->side_data[0].data;
-            has_ipu_inst_queue = 1;
-        }
-    } else {
-        has_ipu_inst_queue = 0;
-    }
+    if ((ret = ipu_decode_frame2(avctx, frame)) < 0)
+        return ret;
 
     #if 0
     if (own_ipu_bytecode && has_ipu_inst_queue) {
@@ -3122,12 +3172,15 @@ static int ipu_decode_frame(AVCodecContext *avctx, AVFrame *frame,
         if ((ret = ipu_decode_frame1(m->avctx, frame)) < 0)
             return ret;
     }
-    #else
+    #endif
+    #if 0
     if ((ret = ipu_decode_frame1(m->avctx, frame)) < 0) {
+        #if 0
         /* (todo) is this excessive in some way?
          * i mean, leaving allocated side data behind with dangling pointers that will never be used beyond this point is actually quite dangerous,
          * but i don't think i have any other option here. */
         ff_ipu_clear_existing_class_info(avpkt);
+        #endif
         return ret;
     }
     #endif
@@ -3144,16 +3197,19 @@ static int ipu_decode_frame(AVCodecContext *avctx, AVFrame *frame,
     return avpkt->size;
 }
 
-#if 0
-static void ipu_reset(IPUContext *s)
+void ipu_reset(IPUContext *s)
 {
     MPVContext *const m = &s->m.c;
 
     m->picture_structure = PICT_FRAME;
-
-    IPUInstructionQueue_QueuedInst = 0;
+    s->cbp = 0;
+    m->intra_dc_precision = 0;
+    m->alternate_scan = 0;
+    m->intra_vlc_format = 0;
+    m->q_scale_type = 0;
+    s->mpeg1 = 0;
+    m->pict_type = AV_PICTURE_TYPE_I;
 }
-#endif
 
 static av_cold int ipu_decode_init(AVCodecContext *avctx)
 {
@@ -3182,8 +3238,6 @@ static av_cold int ipu_decode_init(AVCodecContext *avctx)
 
 static av_cold int ipu_decode_end(AVCodecContext *avctx)
 {
-    ff_ipu_close_ipu_context(avctx);
-
     return ff_mpv_decode_close(avctx);
 }
 

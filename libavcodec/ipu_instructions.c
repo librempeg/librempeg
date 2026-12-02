@@ -1,6 +1,11 @@
+#include "libavutil/avutil.h"
 #include "libavutil/log.h"
 #include "libavutil/mem.h"
 #include "mpeg12dec_export.h"
+#include "mpeg12vlc.h"
+#include "mpegutils.h"
+#include "mpegvideodata.h"
+#include "mpegvideodec.h"
 #include <string.h>
 
 #if 0
@@ -191,7 +196,7 @@ void ff_ipu_set_inst_to_exec_from_start(AVCodecContext *avctx, IPUBlockCommand c
 
                     args_in = &bic->args;
                     if ((cmd == IPU_CMD_IDEC) | (cmd == IPU_CMD_BDEC)) {
-                        args_in->qscale_code = args.qscale_code;
+                        args_in->quant_step_code = args.quant_step_code;
                         if (cmd == IPU_CMD_IDEC)
                             args_in->dtd = args.dtd;
                         else if (cmd == IPU_CMD_BDEC) {
@@ -324,12 +329,12 @@ void ff_ipu_queue_inst_exec_from_start(AVPacket *avpkt, IPUBlockCommand next_cmd
     iq->next_cmd = next_cmd;
 
     if ((next_cmd >= IPU_CMD_IDEC) && (next_cmd <= IPU_CMD_VDEC)) {
-        if (next_args.qscale_code < 0)
-            args_in->qscale_code = 0;
-        else if (next_args.qscale_code > 31)
-            args_in->qscale_code = 31;
+        if (next_args.quant_step_code < 0)
+            args_in->quant_step_code = 0;
+        else if (next_args.quant_step_code > 31)
+            args_in->quant_step_code = 31;
         else
-            args_in->qscale_code = next_args.qscale_code;
+            args_in->quant_step_code = next_args.quant_step_code;
 
         if (next_cmd == IPU_CMD_IDEC) {
             if (next_args.dtd < 0)
@@ -408,7 +413,7 @@ void ff_ipu_execute_queued_cmd(IPUInstructionQueueType iq_type, IPUInstructionQu
                     if ((iq->next_cmd >= IPU_CMD_IDEC) && (iq->next_cmd <= IPU_CMD_BDEC)) {
                         IPUIBDECArguments *args_d = &inst_d->args;
 
-                        args_d->qscale_code = iq->next_args.qscale_code;
+                        args_d->quant_step_code = iq->next_args.quant_step_code;
                         if (iq->next_cmd == IPU_CMD_IDEC)
                             args_d->dtd = iq->next_args.dtd;
                         else if (iq->next_cmd == IPU_CMD_BDEC) {
@@ -444,7 +449,6 @@ int ff_ipu_new_inst_queue(IPUInstructionQueueContext *queue_store)
 {
     return 0;
 }
-#endif
 
 void ff_ipu_close_ipu_context(AVCodecContext *avctx)
 {
@@ -673,4 +677,153 @@ void ff_ipu_queue_ctrl_exec2(AVPacket *avpkt, const uint32_t ctrl, int is_busy)
             }
         }
     }
+}
+#endif
+
+void ff_ipu_ctrl_exec(IPUContext *ipu, const uint32_t ipu_ctrl)
+{
+    if (ipu) {
+        MPVContext *const m = &ipu->m.c;
+        int picture_type = (ipu_ctrl >> 24) & 7;
+        int reset = (ipu_ctrl >> 30) & 1;
+
+        if (reset) {
+            ipu_reset(ipu);
+        } else {
+            ipu->cbp = (ipu_ctrl >> 8) & 0x3f;
+            m->intra_dc_precision = (ipu_ctrl >> 16) & 3;
+            m->alternate_scan = (ipu_ctrl >> 20) & 1;
+            m->intra_vlc_format = (ipu_ctrl >> 21) & 1;
+            m->q_scale_type = (ipu_ctrl >> 22) & 1;
+            ipu->mpeg1 = (ipu_ctrl >> 23) & 1;
+
+            switch (picture_type) {
+                case 0: /* reserved, though in practice, may default to... */
+                case 1: /* I-picture */
+                    m->pict_type = AV_PICTURE_TYPE_I;
+                    break;
+                case 2: /* P-picture */
+                    m->pict_type = AV_PICTURE_TYPE_P;
+                    break;
+                case 3: /* B-picture */
+                    m->pict_type = AV_PICTURE_TYPE_B;
+                    break;
+                case 4:
+                    /* AVPictureType doesn't have D-picture type implemented,
+                        * meaning we'll have to signal it ourselves without it.
+                        */
+                    m->pict_type = AV_PICTURE_TYPE_NONE;
+                    ipu->d_picture = 1;
+                    break;
+                default:
+                    /* just default to this one for now. */
+                    m->pict_type = AV_PICTURE_TYPE_I;
+                    break;
+            }
+
+            ff_permute_scantable(m->intra_scantable.permutated,
+                                    m->alternate_scan ? ff_alternate_vertical_scan : ff_zigzag_direct,
+                                    m->idsp.idct_permutation);
+        }
+    }
+}
+
+int ff_ipu_cmd_exec(IPUContext *ipu, AVFrame *frame, const uint32_t ipu_cmd, const int mb_id, const int x, const int y)
+{
+    if (ipu) {
+        int command_option = (ipu_cmd >> 28) & 0xf;
+        MPVContext *const m = &ipu->m.c;
+        GetBitContext *const gb = &ipu->m.gb;
+        int16_t (*const block)[64] = ipu->m.block;
+        int ret;
+        int mb_type;
+        switch (command_option) {
+            case 1:
+                if (mb_id == 0)
+                    ipu->m.last_dc[0] = ipu->m.last_dc[1] = ipu->m.last_dc[2] = 128 << m->intra_dc_precision;
+                m->frame_pred_frame_dct = !((ipu_cmd >> 24) & 1);
+
+                if (mb_id && (ipu->mb_count == 0)) {
+                    int mb_code = get_vlc2(gb, ff_mbincr_vlc, MBINCR_VLC_BITS, 2);
+                    if (mb_code < 0) {
+                        av_log(m->avctx, AV_LOG_ERROR, "mb incr damaged\n");
+                        return AVERROR_INVALIDDATA;
+                    }
+                    if (mb_code > 33) {
+                        if (mb_code == 35) {
+                            if (show_bits(gb, 15) != 0)
+                                av_log(m->avctx, AV_LOG_ERROR, "end mismatch\n");
+                            ipu->mb_count = 33;
+                        }
+                    } else {
+                        ipu->mb_count += mb_code;
+                    }
+                }
+
+                if (ipu->mb_count > 0) {
+                    ipu->mb_count--;
+                    memset(block, 0, 6 * sizeof(*block));
+
+                    block[0][0] = ipu->m.last_dc[0];
+                    block[1][0] = ipu->m.last_dc[0];
+                    block[2][0] = ipu->m.last_dc[0];
+                    block[3][0] = ipu->m.last_dc[0];
+                    block[4][0] = ipu->m.last_dc[1];
+                    block[5][0] = ipu->m.last_dc[2];
+
+                    goto skip_mb;
+                }
+
+                if ((ret = ipu_get_macroblock_type(ipu, x, y)) == AVERROR_INVALIDDATA)
+                    return ret;
+                mb_type = ret;
+
+                m->qscale = IS_QUANT(mb_type)
+                          ? mpeg_get_qscale(gb, m->q_scale_type)
+                          : (ipu_cmd >> 16) & 0x1f;
+
+                //s->cbp = 0x3f;
+
+                memset(block, 0, 6 * sizeof(*block));
+
+                for (int n = 0; n < 6; n++) {
+                    if (ipu->mpeg1) {
+                        ret = (m->pict_type == AV_PICTURE_TYPE_I)
+                               ? ff_mpeg1_decode_block_intra(gb,
+                                                             m->intra_matrix,
+                                                             m->intra_scantable.permutated,
+                                                             ipu->m.last_dc, block[n],
+                                                             n, m->qscale)
+                               : mpeg1_decode_block_inter(&ipu->m, block[n], n);
+                    } else {
+                        ret = (m->pict_type == AV_PICTURE_TYPE_I)
+                               ? mpeg2_decode_block_intra(&ipu->m, block[n], n)
+                               : mpeg2_decode_block_non_intra(&ipu->m, block[n], n);
+                    }
+
+                    if (ret < 0)
+                        return ret;
+                }
+
+                skip_mb:
+                m->idsp.idct_put(frame->data[0] + y * frame->linesize[0] + x,
+                                 frame->linesize[0], block[0]);
+                m->idsp.idct_put(frame->data[0] + y * frame->linesize[0] + x + 8,
+                                 frame->linesize[0], block[1]);
+                m->idsp.idct_put(frame->data[0] + (y + 8) * frame->linesize[0] + x,
+                                 frame->linesize[0], block[2]);
+                m->idsp.idct_put(frame->data[0] + (y + 8) * frame->linesize[0] + x + 8,
+                                 frame->linesize[0], block[3]);
+                m->idsp.idct_put(frame->data[1] + (y >> 1) * frame->linesize[1] + (x >> 1),
+                                 frame->linesize[1], block[4]);
+                m->idsp.idct_put(frame->data[2] + (y >> 1) * frame->linesize[2] + (x >> 1),
+                                 frame->linesize[2], block[5]);
+
+                break;
+            default:
+                break;
+        }
+    }
+
+    return 0;
 }

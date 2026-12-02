@@ -15,4 +15,8 @@ typedef struct Mpeg12SliceContext {
     DECLARE_ALIGNED_32(int16_t, block)[12][64];
 } Mpeg12SliceContext;
 
+int mpeg1_decode_block_inter(Mpeg12SliceContext *const s, int16_t *block, int n);
+int mpeg2_decode_block_intra(Mpeg12SliceContext *const s, int16_t *block, int n);
+int mpeg2_decode_block_non_intra(Mpeg12SliceContext *const s, int16_t *block, int n);
+
 #endif /* AVCODEC_MPEG12DEC_EXPORT_H */
