@@ -1762,12 +1762,12 @@ static void bink2f_dc_smooth_block(uint8_t *dst, int stride, const uint16_t *inf
                                    int info_stride, int bx, int by, int bw, int bh,
                                    int thr)
 {
-    uint16_t g[3][3] = { 0 };
+    uint16_t g[3][3];
     int v[9];
 
     for (int dy = -1; dy <= 1; dy++) {
         for (int dx = -1; dx <= 1; dx++) {
-            g[dy + 1][dx + 1] = -1;
+            g[dy + 1][dx + 1] = 0;
             if (bx + dx >= 0 && bx + dx < bw && by + dy >= 0 && by + dy < bh) {
                 const uint16_t n = info[dy * info_stride + dx];
 

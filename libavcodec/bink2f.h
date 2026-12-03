@@ -629,9 +629,29 @@ static int bink2f_decode_inter_luma(Bink2Context *c,
 
     for (int i = 0; i < 4; i++) {
         uint16_t ac_class[4] = { 0 };
+        int dc_only = 1;
 
         bink2f_decode_ac(gb, bink2f_luma_scan, block, cbp >> (i * 4),
                          bink2f_ac_quant[q], bink2f_luma_inter_qmat, ac_class);
+
+        for (int j = 0; j < 4 && dc_only; j++) {
+            if (ac_class[j] != 0xE000)
+                dc_only = 0;
+        }
+
+        if (dc_only) {
+            for (int j = 0; j < 4; j++) {
+                uint8_t *d = dst + (luma_repos[i*4+j]>>2) * 8 * stride + (luma_repos[i*4+j]&3) * 8;
+                const int v = (int)(dc[i * 4 + j] + 0.49999991f);
+
+                for (int y = 0; y < 8; y++)
+                    for (int x = 0; x < 8; x++)
+                        d[y * stride + x] = av_clip_uint8(d[y * stride + x] + v);
+            }
+
+            continue;
+        }
+
         for (int j = 0; j < 4; j++) {
             block[j][0] = dc[i * 4 + j] * 0.125f;
             bink2f_idct_add(dst + (luma_repos[i*4+j]&3) * 8 +
@@ -973,6 +993,22 @@ static void bink2f_y_mc(Bink2Context *c, int x, int y,
     }
 }
 
+static int bink2f_edge_mv(int mv, int pos, int size)
+{
+    if ((mv & 1) && pos + 16 <= size && (mv >> 1) + pos == size - 19)
+        mv -= 5;
+    return mv;
+}
+
+static int bink2f_clamp_mv_y(int mv, int y, int height)
+{
+    const int lim = height - 16 - ((mv & 1) ? 3 : 0);
+
+    if ((mv >> 1) + y > lim)
+        return 2 * (lim - y) + (mv & 1);
+    return bink2f_edge_mv(mv, y, height);
+}
+
 static int bink2f_mcompensate_chroma(Bink2Context *c, int x, int y,
                                      uint8_t *dst, int stride,
                                      uint8_t *src, int sstride,
@@ -1055,30 +1091,38 @@ static int bink2f_mcompensate_luma(Bink2Context *c, int x, int y,
                                    int width, int height)
 {
     MVectors *mv = &c->current_mv[c->mb_pos].mv;
-    int mv_x, mv_y, mode;
+    int mv_x, mv_y, mode, vx, vy;
 
-    mv_x  = (mv->v[0][0] >> 1) + x;
-    mv_y  = (mv->v[0][1] >> 1) + y;
-    mode  =  mv->v[0][0] & 1;
-    mode |= (mv->v[0][1] & 1) << 1;
+    vx    = bink2f_edge_mv(mv->v[0][0], x, width);
+    mv_x  = (vx >> 1) + x;
+    vy    = bink2f_clamp_mv_y(mv->v[0][1], y, height);
+    mv_y  = (vy >> 1) + y;
+    mode  =  vx & 1;
+    mode |= (vy & 1) << 1;
     bink2f_y_mc(c, x, y, dst + x, stride, src, sstride, width, height, mv_x, mv_y, mode);
 
-    mv_x  = (mv->v[1][0] >> 1) + x + 16;
-    mv_y  = (mv->v[1][1] >> 1) + y;
-    mode  =  mv->v[1][0] & 1;
-    mode |= (mv->v[1][1] & 1) << 1;
+    vx    = bink2f_edge_mv(mv->v[1][0], x + 16, width);
+    mv_x  = (vx >> 1) + x + 16;
+    vy    = bink2f_clamp_mv_y(mv->v[1][1], y, height);
+    mv_y  = (vy >> 1) + y;
+    mode  =  vx & 1;
+    mode |= (vy & 1) << 1;
     bink2f_y_mc(c, x, y, dst + x + 16, stride, src, sstride, width, height, mv_x, mv_y, mode);
 
-    mv_x  = (mv->v[2][0] >> 1) + x;
-    mv_y  = (mv->v[2][1] >> 1) + y + 16;
-    mode  =  mv->v[2][0] & 1;
-    mode |= (mv->v[2][1] & 1) << 1;
+    vx    = bink2f_edge_mv(mv->v[2][0], x, width);
+    mv_x  = (vx >> 1) + x;
+    vy    = bink2f_clamp_mv_y(mv->v[2][1], y + 16, height);
+    mv_y  = (vy >> 1) + y + 16;
+    mode  =  vx & 1;
+    mode |= (vy & 1) << 1;
     bink2f_y_mc(c, x, y, dst + x + 16 * stride, stride, src, sstride, width, height, mv_x, mv_y, mode);
 
-    mv_x  = (mv->v[3][0] >> 1) + x + 16;
-    mv_y  = (mv->v[3][1] >> 1) + y + 16;
-    mode  =  mv->v[3][0] & 1;
-    mode |= (mv->v[3][1] & 1) << 1;
+    vx    = bink2f_edge_mv(mv->v[3][0], x + 16, width);
+    mv_x  = (vx >> 1) + x + 16;
+    vy    = bink2f_clamp_mv_y(mv->v[3][1], y + 16, height);
+    mv_y  = (vy >> 1) + y + 16;
+    mode  =  vx & 1;
+    mode |= (vy & 1) << 1;
     bink2f_y_mc(c, x, y, dst + x + 16 + 16 * stride, stride, src, sstride, width, height, mv_x, mv_y, mode);
 
     return 0;
@@ -1151,6 +1195,8 @@ static int bink2f_decode_slice(Bink2Context *c,
     GetBitContext *gb = &c->gb;
     const int w = c->avctx->width;
     const int h = c->avctx->height;
+    const int ref_w = FFALIGN(w, 32);
+    const int ref_h = FFALIGN(h, 16);
     int flags, ret = 0;
 
     memset(c->prev_mv, 0, ((w + 31) / 32) * sizeof(*c->prev_mv));
@@ -1229,21 +1275,21 @@ static int bink2f_decode_slice(Bink2Context *c,
                 ret = bink2f_mcompensate_luma(c, x, y,
                                               dst[0], stride[0],
                                               src[0], sstride[0],
-                                              w, h);
+                                              ref_w, ref_h);
                 if (ret < 0)
                     goto fail;
                 c->comp = 1;
                 ret = bink2f_mcompensate_chroma(c, x/2, y/2,
                                                 dst[2], stride[2],
                                                 src[2], sstride[2],
-                                                w/2, h/2);
+                                                ref_w/2, ref_h/2);
                 if (ret < 0)
                     goto fail;
                 c->comp = 2;
                 ret = bink2f_mcompensate_chroma(c, x/2, y/2,
                                                 dst[1], stride[1],
                                                 src[1], sstride[1],
-                                                w/2, h/2);
+                                                ref_w/2, ref_h/2);
                 if (ret < 0)
                     goto fail;
                 break;
@@ -1253,19 +1299,19 @@ static int bink2f_decode_slice(Bink2Context *c,
                 ret = bink2f_mcompensate_luma(c, x, y,
                                               dst[0], stride[0],
                                               src[0], sstride[0],
-                                              w, h);
+                                              ref_w, ref_h);
                 if (ret < 0)
                     goto fail;
                 ret = bink2f_mcompensate_chroma(c, x/2, y/2,
                                                 dst[2], stride[2],
                                                 src[2], sstride[2],
-                                                w/2, h/2);
+                                                ref_w/2, ref_h/2);
                 if (ret < 0)
                     goto fail;
                 ret = bink2f_mcompensate_chroma(c, x/2, y/2,
                                                 dst[1], stride[1],
                                                 src[1], sstride[1],
-                                                w/2, h/2);
+                                                ref_w/2, ref_h/2);
                 if (ret < 0)
                     goto fail;
                 c->comp = 0;
