@@ -242,6 +242,7 @@ extern const FFFilter ff_asrc_sweep;
 extern const FFFilter ff_asink_anullsink;
 
 extern const FFFilter ff_vf_addroi;
+extern const FFFilter ff_vf_alphableed;
 extern const FFFilter ff_vf_alphaextract;
 extern const FFFilter ff_vf_alphamerge;
 extern const FFFilter ff_vf_amplify;
