@@ -737,13 +737,69 @@ int ff_ipu_cmd_exec(IPUContext *ipu, AVFrame *frame, const uint32_t ipu_cmd, con
         int16_t (*const block)[64] = ipu->m.block;
         int ret;
         int mb_type;
+        uint8_t *y1 = NULL, *y2 = NULL, *y3 = NULL, *y4 = NULL, *cb = NULL, *cr = NULL;
         switch (command_option) {
             case 1:
                 if (mb_id == 0)
                     ipu->m.last_dc[0] = ipu->m.last_dc[1] = ipu->m.last_dc[2] = 128 << m->intra_dc_precision;
+
                 m->frame_pred_frame_dct = !((ipu_cmd >> 24) & 1);
 
-                if (mb_id && (ipu->mb_count == 0)) {
+                if ((ret = ipu_get_macroblock_type(ipu, x, y)) == AVERROR_INVALIDDATA)
+                    return ret;
+                mb_type = ret;
+
+                m->qscale = IS_QUANT(mb_type)
+                          ? mpeg_get_qscale(gb, m->q_scale_type)
+                          : (ipu_cmd >> 16) & 0x1f;
+
+                //s->cbp = 0x3f;
+
+                memset(block, 0, 6 * sizeof(*block));
+
+                for (int n = 0; n < 6; n++) {
+                    switch (n) {
+                        case 0:
+                            y1 = frame->data[0] + y * frame->linesize[0] + x;
+                            break;
+                        case 1:
+                            y2 = frame->data[0] + y * frame->linesize[0] + x + 8;
+                            break;
+                        case 2:
+                            y3 = frame->data[0] + (y + 8) * frame->linesize[0] + x;
+                            break;
+                        case 3:
+                            y4 = frame->data[0] + (y + 8) * frame->linesize[0] + x + 8;
+                            break;
+                        case 4:
+                            cb = frame->data[1] + (y >> 1) * frame->linesize[1] + (x >> 1);
+                            break;
+                        case 5:
+                            cr = frame->data[2] + (y >> 1) * frame->linesize[2] + (x >> 1);
+                            break;
+                        default:
+                            break;
+                    }
+
+                    ret = (ipu->mpeg1)
+                        ? ff_mpeg1_decode_block_intra(gb, m->intra_matrix,
+                                                      m->intra_scantable.permutated,
+                                                      ipu->m.last_dc, block[n],
+                                                      n, m->qscale)
+                        : mpeg2_decode_block_intra(&ipu->m, block[n], n);
+
+                    if (ret < 0)
+                        return ret;
+                }
+
+                m->idsp.idct_put(y1, frame->linesize[0], block[0]);
+                m->idsp.idct_put(y2, frame->linesize[0], block[1]);
+                m->idsp.idct_put(y3, frame->linesize[0], block[2]);
+                m->idsp.idct_put(y4, frame->linesize[0], block[3]);
+                m->idsp.idct_put(cb, frame->linesize[1], block[4]);
+                m->idsp.idct_put(cr, frame->linesize[2], block[5]);
+
+                if (ipu->mb_count == 0) {
                     int mb_code = get_vlc2(gb, ff_mbincr_vlc, MBINCR_VLC_BITS, 2);
                     if (mb_code < 0) {
                         av_log(m->avctx, AV_LOG_ERROR, "mb incr damaged\n");
@@ -764,43 +820,6 @@ int ff_ipu_cmd_exec(IPUContext *ipu, AVFrame *frame, const uint32_t ipu_cmd, con
                     ipu->m.last_dc[0] = ipu->m.last_dc[1] = ipu->m.last_dc[2] = 128 << m->intra_dc_precision;
                     ipu->mb_count = 0;
                 }
-
-                if ((ret = ipu_get_macroblock_type(ipu, x, y)) == AVERROR_INVALIDDATA)
-                    return ret;
-                mb_type = ret;
-
-                m->qscale = IS_QUANT(mb_type)
-                          ? mpeg_get_qscale(gb, m->q_scale_type)
-                          : (ipu_cmd >> 16) & 0x1f;
-
-                //s->cbp = 0x3f;
-
-                memset(block, 0, 6 * sizeof(*block));
-
-                for (int n = 0; n < 6; n++) {
-                    ret = (ipu->mpeg1)
-                        ? ff_mpeg1_decode_block_intra(gb, m->intra_matrix,
-                                                      m->intra_scantable.permutated,
-                                                      ipu->m.last_dc, block[n],
-                                                      n, m->qscale)
-                        : mpeg2_decode_block_intra(&ipu->m, block[n], n);
-
-                    if (ret < 0)
-                        return ret;
-                }
-
-                m->idsp.idct_put(frame->data[0] + y * frame->linesize[0] + x,
-                                 frame->linesize[0], block[0]);
-                m->idsp.idct_put(frame->data[0] + y * frame->linesize[0] + x + 8,
-                                 frame->linesize[0], block[1]);
-                m->idsp.idct_put(frame->data[0] + (y + 8) * frame->linesize[0] + x,
-                                 frame->linesize[0], block[2]);
-                m->idsp.idct_put(frame->data[0] + (y + 8) * frame->linesize[0] + x + 8,
-                                 frame->linesize[0], block[3]);
-                m->idsp.idct_put(frame->data[1] + (y >> 1) * frame->linesize[1] + (x >> 1),
-                                 frame->linesize[1], block[4]);
-                m->idsp.idct_put(frame->data[2] + (y >> 1) * frame->linesize[2] + (x >> 1),
-                                 frame->linesize[2], block[5]);
 
                 break;
             default:
