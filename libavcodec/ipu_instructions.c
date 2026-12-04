@@ -680,6 +680,22 @@ void ff_ipu_queue_ctrl_exec2(AVPacket *avpkt, const uint32_t ctrl, int is_busy)
 }
 #endif
 
+void ff_ipu_upload_decoding_info_from_dat_sz_packet(AVPacket *avpkt, IPUSquareSoftDATSZDecodingInfo *info)
+{
+    if (avpkt->side_data && (avpkt->side_data_elems == 1)) {
+        if ((avpkt->side_data[0].type == AV_PKT_DATA_NEW_EXTRADATA) && (avpkt->side_data[0].size == sizeof(IPUSquareSoftDATSZDecodingInfo))) {
+            IPUSquareSoftDATSZDecodingInfo *data = (IPUSquareSoftDATSZDecodingInfo*)avpkt->side_data[0].data;
+            data->macroblocks = info->macroblocks;
+            data->is_p_picture = info->is_p_picture;
+            data->ipic_q_scale_code = info->ipic_q_scale_code;
+            data->ppic_q_scale_code = info->ppic_q_scale_code;
+            data->ivf_ascn_cfg = info->ivf_ascn_cfg;
+            data->idcp_cfg = info->idcp_cfg;
+            data->mp1_qscst_cfg = info->mp1_qscst_cfg;
+        }
+    }
+}
+
 void ff_ipu_ctrl_exec(IPUContext *ipu, const uint32_t ipu_ctrl)
 {
     if (ipu) {
@@ -687,44 +703,43 @@ void ff_ipu_ctrl_exec(IPUContext *ipu, const uint32_t ipu_ctrl)
         int picture_type = (ipu_ctrl >> 24) & 7;
         int reset = (ipu_ctrl >> 30) & 1;
 
-        if (reset) {
+        if (reset)
             ipu_reset(ipu);
-        } else {
-            ipu->cbp = (ipu_ctrl >> 8) & 0x3f;
-            m->intra_dc_precision = (ipu_ctrl >> 16) & 3;
-            m->alternate_scan = (ipu_ctrl >> 20) & 1;
-            m->intra_vlc_format = (ipu_ctrl >> 21) & 1;
-            m->q_scale_type = (ipu_ctrl >> 22) & 1;
-            ipu->mpeg1 = (ipu_ctrl >> 23) & 1;
 
-            switch (picture_type) {
-                case 0: /* reserved, though in practice, may default to... */
-                case 1: /* I-picture */
-                    m->pict_type = AV_PICTURE_TYPE_I;
-                    break;
-                case 2: /* P-picture */
-                    m->pict_type = AV_PICTURE_TYPE_P;
-                    break;
-                case 3: /* B-picture */
-                    m->pict_type = AV_PICTURE_TYPE_B;
-                    break;
-                case 4:
-                    /* AVPictureType doesn't have D-picture type implemented,
-                        * meaning we'll have to signal it ourselves without it.
-                        */
-                    m->pict_type = AV_PICTURE_TYPE_NONE;
-                    ipu->d_picture = 1;
-                    break;
-                default:
-                    /* just default to this one for now. */
-                    m->pict_type = AV_PICTURE_TYPE_I;
-                    break;
-            }
+        ipu->cbp = (ipu_ctrl >> 8) & 0x3f;
+        m->intra_dc_precision = (ipu_ctrl >> 16) & 3;
+        m->alternate_scan = (ipu_ctrl >> 20) & 1;
+        m->intra_vlc_format = (ipu_ctrl >> 21) & 1;
+        m->q_scale_type = (ipu_ctrl >> 22) & 1;
+        ipu->mpeg1 = (ipu_ctrl >> 23) & 1;
 
-            ff_permute_scantable(m->intra_scantable.permutated,
-                                    m->alternate_scan ? ff_alternate_vertical_scan : ff_zigzag_direct,
-                                    m->idsp.idct_permutation);
+        switch (picture_type) {
+            case 0: /* reserved, though in practice, may default to... */
+            case 1: /* I-picture */
+                m->pict_type = AV_PICTURE_TYPE_I;
+                break;
+            case 2: /* P-picture */
+                m->pict_type = AV_PICTURE_TYPE_P;
+                break;
+            case 3: /* B-picture */
+                m->pict_type = AV_PICTURE_TYPE_B;
+                break;
+            case 4:
+                /* AVPictureType doesn't have D-picture type implemented,
+                    * meaning we'll have to signal it ourselves without it.
+                    */
+                m->pict_type = AV_PICTURE_TYPE_NONE;
+                ipu->d_picture = 1;
+                break;
+            default:
+                /* just default to this one for now. */
+                m->pict_type = AV_PICTURE_TYPE_I;
+                break;
         }
+
+        ff_permute_scantable(m->intra_scantable.permutated,
+                                m->alternate_scan ? ff_alternate_vertical_scan : ff_zigzag_direct,
+                                m->idsp.idct_permutation);
     }
 }
 

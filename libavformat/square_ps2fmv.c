@@ -20,6 +20,8 @@
  */
 
 #include "avio.h"
+#include "libavutil/bswap.h"
+#include "libavutil/channel_layout.h"
 #include "libavutil/intreadwrite.h"
 #include "libavutil/intfloat.h"
 #include "libavutil/mem.h"
@@ -27,7 +29,7 @@
 #include "avio_internal.h"
 #include "demux.h"
 #include "internal.h"
-//#include "libavcodec/mpeg12dec_export.h"
+#include "libavcodec/mpeg12dec_export.h"
 #include "libavcodec/packet_internal.h"
 
 /*
@@ -35,36 +37,6 @@
  *
  * 1. dat+sz file format can house B-picture IPU frame data,
  *    may require uploaded (as-is) I-picture IPU frame data to parse it correctly tho.
- *
- * 2. dat file format can house multiple I-picture IPU frames in one group out of many.
- *    example: group 1 = 9 frames, group 2 = 14 frames, group 3 = 21 frames, group 4 = 11 frames, etc.
- *    SOLVED by processing them like such.
- *
- * 3. dat+sz file format can house PSX ADPCM data, always fixed to 0x1c30 size.
- *    layout of said data goes as follows:
- *    0x00-0x0f - 2 int32 hists per channel (in practice 2x2 int32 vars)
- *    0x10-0x1c2f - PSX ADPCM with block size of (9 * 4) = 36 bytes per channel.
- *    (in practice it's (9 * 4) * 2 = 72 bytes).
- *
- * 4. dat+sz file format can house IMA ADPCM data, always fixed to 0x1900 size.
- *    (said data, however, is just not present in any SQUARESOFT PS2 game period)
- *    block size is fixed to 128 bytes per channel (in practice, (128 * 2) = 256 bytes)
- *    and has no header, literally every byte is just 4-bit encoded sample data.
- *
- * 5. dat+sz file format can house raw PCM16+AC-3 data into one grouped block.
- *    said block may hold either one or two audio tracks into both PCM16+AC-3 portions.
- *
- *    example:
- *    PCM16 audio track 1 is within 0-0x6400 range,
- *    PCM16 audio track 2 is within 0x6400-0xc800 range.
- *    AC-3 audio track 1 is within 0xc800-0xe800 range (padding included).
- *    AC-3 audio track 2 is within 0xe800-0x10800 range (padding included).
- *
- *    AC-3 data portion is optional, but if present
- *    may require 0-byte padding, all aligned into 4-8 bytes.
- *    or last last AC-3 frame may be 0x3f8 bytes, which as a consequence
- *    is incomplete and will error out upon playback should it not be taken care of.
- *    both cases must be compensated for with an empty AC-3 frame block, one hardcoded to 0x700 bytes.
  *
  * 6. dat+sz file format can sometimes house compressed raw PCM16 data, and only that.
  *    said data may either be grouped with AC-3 data or stored stand-alone.
@@ -80,42 +52,63 @@
  * 8. check libavformat\demux.h and libavformat\avformat
  *    on how to fill this info over time.
  *
- * 9. proper seek and close functions.
+ * 9. a proper seek function, as well as actual seeking capabilities, if any.
  */
 
 typedef struct SquarePS2FMVDATSZIPUContext
 {
     unsigned long int frame_size;
-    unsigned long int frame_blocks;
-    unsigned long int prev_blocks;
-    //
-    int prev_x;
-    int prev_y;
+    unsigned long int macroblocks;
     int x; // width
     int y; // height;
     int is_p_picture;
     int ipic_q_scale_code;
     int ppic_q_scale_code;
     int ivf_ascn_cfg;
+    int idcp_cfg;
     int mp1_qscst_cfg;
 } SquarePS2FMVDATSZIPUContext;
+
+typedef struct SquarePS2FMVDATSZSoundContext {
+    unsigned long int frame_size;
+    int codec1_ima;
+    int codec1_psxc;
+    int codec1_pcm_s16le;
+    int codec1_dd;
+    int codec2_dd;
+    int dual_codecs;
+    int dual_tracks;
+    int one_codec1_track;
+    int one_codec2_track;
+    int codec1_size;
+    int codec2_size;
+    int ac3_bin;
+    int pcm16_is_compressed;
+} SquarePS2FMVDATSZSoundContext;
 
 typedef struct SquarePS2FMVDATSZDemuxContext {
     AVIOContext *dat;
     AVIOContext *sz;
+    char *dat_fn;
+    char *sz_fn;
     int twoquant_matrix;
     size_t intra_quant_matrix_offset;
     size_t non_intra_quant_matrix_offset;
     size_t frame_size_pos;
     SquarePS2FMVDATSZIPUContext ipu;
-    int frame_res_set;
-    int frame_res_changed;
+    SquarePS2FMVDATSZSoundContext snd;
     int stop_reading_iqtable;
     int new_packet;
     int incoming_packet;
     size_t pkt_size;
     size_t pkt_pos;
     int pkt_i;
+    int ast_i;
+    int ast_cfg_done;
+    int ignore_frame_config;
+    int ast_delimiter;
+    int res_not_set;
+    int processing_ast;
 } SquarePS2FMVDATSZDemuxContext;
 
 typedef struct SquarePS2FMVDemuxContext {
@@ -125,12 +118,13 @@ typedef struct SquarePS2FMVDemuxContext {
     SquarePS2FMVDATSZDemuxContext dat_sz;
     int twoquant_matrix_exists;
     int twoquant_matrix_read;
+    int lock_out_the_matrix_read;
     int video_stream_index;
     unsigned int block_frames;
     unsigned int block_size;
-    unsigned int block_offset[2];
     int audio_streams;
-    int *audio_stream_index;
+    int audio_stream_index;
+    int reopen_cap;
 } SquarePS2FMVDemuxContext;
 
 static int grab_basepath_from_url(const char *base_url, char **target)
@@ -341,6 +335,35 @@ static int convert_string_to_lowercase(char **string)
     return 0;
 }
 
+static int duplicate_this_string(char *target, char **result)
+{
+    if (!target)
+        return AVERROR_INVALIDDATA;
+    if (!result)
+        return AVERROR_INVALIDDATA;
+
+    int target_size = 0;
+    const char *moving_char = target;
+    while (1)
+    {
+        if (!(*moving_char))
+            break;
+        moving_char++;
+        target_size++;
+    }
+
+    if (!(*result)) {
+        *result = av_mallocz(target_size+1);
+
+        if (!(*result))
+            return AVERROR_INVALIDDATA;
+
+        memcpy(*result, target, target_size);
+    }
+
+    return 0;
+}
+
 static int probe_try_standalone_v1_dat(const AVProbeData *p)
 {
     int ret = 0;
@@ -502,11 +525,11 @@ static int probe_try_dat_sz_dat(const AVProbeData *p)
         ret++;
 
     cfg_b = (config1 >> 16) & 0xff;
-    if (cfg_b == 2)
+    if ((cfg_b == 2) | (cfg_b == 3))
         ret++;
 
     cfg_b = (config1 >> 8) & 0xff;
-    if (cfg_b == 2)
+    if ((cfg_b == 2) | (cfg_b == 3))
         ret++;
 
     cfg_b = config1 & 0xff;
@@ -715,11 +738,11 @@ static int header_try_dat_sz_dat(AVFormatContext *s)
         ps2fmv->dat_sz_is_dat++;
 
     cfg_b = (config1 >> 16) & 0xff;
-    if (cfg_b == 2)
+    if ((cfg_b == 2) | (cfg_b == 3))
         ps2fmv->dat_sz_is_dat++;
 
     cfg_b = (config1 >> 8) & 0xff;
-    if (cfg_b == 2)
+    if ((cfg_b == 2) | (cfg_b == 3))
         ps2fmv->dat_sz_is_dat++;
 
     cfg_b = config1 & 0xff;
@@ -778,12 +801,13 @@ static unsigned char datv1_nonintra_quant_matrix[64] = {
 #define IPU_EXTRADATA_SIZE 3 + (2 + 64) + (2 + 64) + 4 + 4
 #define IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET 3
 #define IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET 3 + (2 + 64)
-#define IPU_EXTRADATA_FRAME_BLOCKS_OFFSET 3 + (2 + 64) + (2 + 64)
-#define IPU_EXTRADATA_PREV_FRAME_BLOCKS_OFFSET 3 + (2 + 64) + (2 + 64) + 4
+#define IPU_EXTRADATA_MACROBLOCKS_OFFSET 3 + (2 + 64) + (2 + 64)
+#define IPU_EXTRADATA_PREV_MACROBLOCKS_OFFSET 3 + (2 + 64) + (2 + 64) + 4
 
 static int read_header(AVFormatContext *s)
 {
     SquarePS2FMVDemuxContext *ps2fmv = s->priv_data;
+    SquarePS2FMVDATSZDemuxContext *dat_sz = &ps2fmv->dat_sz;
     AVIOContext *pb = s->pb;
     AVStream *st = NULL;
     int64_t start_offset = 0;
@@ -811,7 +835,10 @@ goto_parse:
 
     if (ps2fmv->is_standalone_v1_dat == 10)
     {
-        avio_skip(pb, 8);
+        SquarePS2FMVDATSZIPUContext *ipu = &dat_sz->ipu;
+        avio_skip(pb, 4);
+        ipu->idcp_cfg = avio_r8(pb);
+        avio_skip(pb, 3);
         nb_frames = avio_rl32(pb);
         frame_w = avio_rl16(pb);
         frame_h = avio_rl16(pb);
@@ -902,6 +929,9 @@ goto_parse:
                 if (ret < 0)
                     return ret;
             }
+
+            duplicate_this_string(s->url, &dat_sz->dat_fn);
+            duplicate_this_string(pair_url, &dat_sz->sz_fn);
         } else if (ps2fmv->dat_sz_is_sz == 3) {
             char *dot_dat = (char*)".DAT";
             ret = append_this_string(&pair_url, &dot_dat);
@@ -920,6 +950,9 @@ goto_parse:
                 if (ret < 0)
                     return ret;
             }
+
+            duplicate_this_string(s->url, &dat_sz->sz_fn);
+            duplicate_this_string(pair_url, &dat_sz->dat_fn);
         }
 
         erase_this_string(&basepath);
@@ -930,6 +963,7 @@ goto_parse:
         avio_seek(dat_sz->dat, 0, SEEK_SET);
 
         ps2fmv->video_stream_index = -1;
+        ps2fmv->audio_stream_index = -1;
 
         s->ctx_flags |= AVFMTCTX_NOHEADER;
     }
@@ -942,17 +976,100 @@ static int square_ps2fmv_set_iq_read_from_sz(SquarePS2FMVDemuxContext *ps2fmv)
     if (!ps2fmv)
         return -1;
 
-    SquarePS2FMVDATSZDemuxContext *dat_sz = &ps2fmv->dat_sz;
-    size_t sz_pos = avio_tell(dat_sz->sz);
+    if (!ps2fmv->lock_out_the_matrix_read) {
+        SquarePS2FMVDATSZDemuxContext *dat_sz = &ps2fmv->dat_sz;
+        if (!dat_sz->sz)
+            return -2;
 
-    if (sz_pos > 0)
-        return -2;
+        size_t sz_pos = avio_tell(dat_sz->sz);
+        if ((sz_pos == 0) && !dat_sz->twoquant_matrix && !ps2fmv->twoquant_matrix_exists) {
+            unsigned char im_byte, nim_byte;
+            int intra_matrix = 0, non_intra_matrix = 0;
+            int twoquant_matrix_candidate = 0;
+            for (int i = 0; i < 64; i++)
+            {
+                im_byte = avio_r8(dat_sz->sz);
+                switch (im_byte)
+                {
+                    case 0x08:
+                    case 0x10:
+                    case 0x13:
+                    case 0x16:
+                    case 0x18:
+                    case 0x1a:
+                    case 0x1b:
+                    case 0x1d:
+                    case 0x20:
+                    case 0x22:
+                    case 0x23:
+                    case 0x25:
+                    case 0x26:
+                    case 0x28:
+                    case 0x2e:
+                    case 0x30:
+                    case 0x38:
+                    case 0x3a:
+                    case 0x45:
+                    case 0x53:
+                        intra_matrix++;
+                        break;
+                    default:
+                        break;
+                }
+            }
 
-    if ((dat_sz->twoquant_matrix) && !(ps2fmv->twoquant_matrix_exists)) {
-        dat_sz->intra_quant_matrix_offset = 0;
-        dat_sz->non_intra_quant_matrix_offset = 64;
-        dat_sz->frame_size_pos = 128;
-        ps2fmv->twoquant_matrix_exists = 1;
+            if (intra_matrix == 64)
+                twoquant_matrix_candidate++;
+
+            for (int i = 0; i < 64; i++)
+            {
+                nim_byte = avio_r8(dat_sz->sz);
+                switch (nim_byte)
+                {
+                    case 0x10:
+                    case 0x11:
+                    case 0x12:
+                    case 0x13:
+                    case 0x14:
+                    case 0x15:
+                    case 0x16:
+                    case 0x17:
+                    case 0x18:
+                    case 0x19:
+                    case 0x1a:
+                    case 0x1b:
+                    case 0x1c:
+                    case 0x1e:
+                    case 0x1f:
+                    case 0x21:
+                        non_intra_matrix++;
+                        break;
+                    default:
+                        break;
+                }
+            }
+
+            if (non_intra_matrix == 64)
+                twoquant_matrix_candidate++;
+
+            if (twoquant_matrix_candidate == 2) {
+                dat_sz->intra_quant_matrix_offset = 0;
+                dat_sz->non_intra_quant_matrix_offset = 64;
+                dat_sz->frame_size_pos = 128;
+                dat_sz->twoquant_matrix = 1;
+                ps2fmv->twoquant_matrix_exists = 1;
+            } else {
+                avio_seek(dat_sz->sz, 0, SEEK_SET);
+            }
+            ps2fmv->lock_out_the_matrix_read = 1;
+        }
+        else if ((sz_pos == 0) && dat_sz->twoquant_matrix && !ps2fmv->twoquant_matrix_exists) {
+            dat_sz->intra_quant_matrix_offset = 0;
+            dat_sz->non_intra_quant_matrix_offset = 64;
+            dat_sz->frame_size_pos = 128;
+            ps2fmv->twoquant_matrix_exists = 1;
+            ps2fmv->lock_out_the_matrix_read = 1;
+        }
     }
 
     return 1;
@@ -971,50 +1088,118 @@ static int square_ps2fmv_read_iq_from_sz(AVFormatContext *s)
     if (!dat_sz->sz)
         return AVERROR_INVALIDDATA;
 
-    if (dat_sz->stop_reading_iqtable)
+    if (!dat_sz->stop_reading_iqtable) {
+        if (dat_sz->twoquant_matrix && ps2fmv->twoquant_matrix_exists && !ps2fmv->twoquant_matrix_read) {
+            if (ps2fmv->video_stream_index == -1) {
+                st = avformat_new_stream(s, NULL);
+                if (!st)
+                    return AVERROR(ENOMEM);
+
+                st->codecpar->codec_type   = AVMEDIA_TYPE_VIDEO;
+                st->codecpar->codec_id     = AV_CODEC_ID_IPU;
+                st->start_time             = 0;
+                ffstream(st)->need_parsing = AVSTREAM_PARSE_FULL_RAW;
+                avpriv_set_pts_info(st, 64, 1, 25);
+                ps2fmv->video_stream_index = st->index;
+
+                if ((ret = ff_alloc_extradata(st->codecpar, IPU_EXTRADATA_SIZE)) < 0)
+                    return ret;
+
+                if (st->codecpar->extradata_size != IPU_EXTRADATA_SIZE)
+                    return AVERROR_INVALIDDATA;
+
+                AV_WB8(st->codecpar->extradata, 1);
+                AV_WB8(st->codecpar->extradata+1, 0);
+                AV_WB8(st->codecpar->extradata+2, 2);
+                AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+0), 1);
+                AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+1), 0);
+                AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+0), 1);
+                AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+1), 0);
+
+                avio_seek(dat_sz->sz, dat_sz->intra_quant_matrix_offset, SEEK_SET);
+                avio_read(dat_sz->sz, st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+2), 64);
+                avio_seek(dat_sz->sz, dat_sz->non_intra_quant_matrix_offset, SEEK_SET);
+                avio_read(dat_sz->sz, st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+2), 64);
+
+                ps2fmv->twoquant_matrix_read = 1;
+                dat_sz->res_not_set = 1;
+            }
+        }
+
+        dat_sz->stop_reading_iqtable = 1;
+    }
+
+    return 0;
+}
+
+static int square_ps2fmv_packetize_dolby_digital(AVIOContext *pb, AVPacket *pkt, int size)
+{
+    int pos = 0;
+    uint32_t data1, data2;
+    int data_size = 0;
+    int empty_size = 0;
+    int new_data = 0;
+    int64_t new_data_pos;
+    int64_t new_data_diff;
+    int ret;
+
+    if (!pb)
+        return AVERROR_INVALIDDATA;
+    if (avio_feof(pb))
+        return AVERROR_EOF;
+    if (!pkt)
+        return AVERROR_INVALIDDATA;
+    if (size <= 0)
+        return AVERROR_INVALIDDATA;
+    if (size % 8)
         return AVERROR_INVALIDDATA;
 
-    size_t sz_pos = avio_tell(dat_sz->sz);
-    if (sz_pos)
-        return AVERROR_INVALIDDATA;
+    while (pos < size) {
+        data1 = avio_rl32(pb);
+        pos += 4;
+        data2 = avio_rl32(pb);
+        pos += 4;
 
-    if (dat_sz->twoquant_matrix && ps2fmv->twoquant_matrix_exists && !ps2fmv->twoquant_matrix_read) {
-        if (ps2fmv->video_stream_index == -1) {
-            st = avformat_new_stream(s, NULL);
-            if (!st)
-                return AVERROR(ENOMEM);
-
-            st->codecpar->codec_type   = AVMEDIA_TYPE_VIDEO;
-            st->codecpar->codec_id     = AV_CODEC_ID_IPU;
-            st->start_time             = 0;
-            ffstream(st)->need_parsing = AVSTREAM_PARSE_TIMESTAMPS;
-            avpriv_set_pts_info(st, 64, 1, 25);
-            ps2fmv->video_stream_index = st->index;
-
-            if ((ret = ff_alloc_extradata(st->codecpar, IPU_EXTRADATA_SIZE)) < 0)
-                return ret;
-
-            if (st->codecpar->extradata_size != IPU_EXTRADATA_SIZE)
-                return AVERROR_INVALIDDATA;
-
-            AV_WB8(st->codecpar->extradata, 1);
-            AV_WB8(st->codecpar->extradata+1, 0);
-            AV_WB8(st->codecpar->extradata+2, 2);
-            AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+0), 1);
-            AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+1), 0);
-            AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+0), 1);
-            AV_WB8(st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+1), 0);
-
-            avio_seek(dat_sz->sz, dat_sz->intra_quant_matrix_offset, SEEK_SET);
-            avio_read(dat_sz->sz, st->codecpar->extradata+(IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET+2), 64);
-            avio_seek(dat_sz->sz, dat_sz->non_intra_quant_matrix_offset, SEEK_SET);
-            avio_read(dat_sz->sz, st->codecpar->extradata+(IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET+2), 64);
-
-            ps2fmv->twoquant_matrix_read = 1;
+        if (data1 && data2) {
+            if (!new_data) {
+                new_data = 1;
+                new_data_pos = avio_tell(pb) - 8;
+            }
+            data_size += 8;
+        } else if (data1 && !data2) {
+            data_size += 4;
+            empty_size += 4;
+        } else if (!data1 && data2) {
+            if (!new_data) {
+                new_data = 1;
+                new_data_pos = avio_tell(pb) - 4;
+            }
+            empty_size += 4;
+            data_size += 4;
+        } else if (!data1 && !data2) {
+            empty_size += 8;
         }
     }
 
-    dat_sz->stop_reading_iqtable = 1;
+    ret = av_grow_packet(pkt, data_size);
+    if (ret < 0)
+        return ret;
+    avio_seek(pb, -size, SEEK_CUR);
+    if (new_data) {
+        new_data_diff = avio_tell(pb) - new_data_pos;
+        if (new_data_diff == 0) {
+            ret = av_grow_packet(pkt, data_size);
+            if (ret < 0)
+                return ret;
+            ret = avio_read(pb, pkt->data, data_size);
+            if (ret != data_size)
+                return AVERROR_INVALIDDATA;
+            avio_skip(pb, empty_size);
+            return data_size;
+        } else {
+            return 0;
+        }
+    }
 
     return 0;
 }
@@ -1030,106 +1215,444 @@ static int square_ps2fmv_read_sz_packet(AVFormatContext *s, AVPacket *pkt)
     SquarePS2FMVDemuxContext *ps2fmv = s->priv_data;
     SquarePS2FMVDATSZDemuxContext *dat_sz = &ps2fmv->dat_sz;
     SquarePS2FMVDATSZIPUContext *ipu = &dat_sz->ipu;
+    SquarePS2FMVDATSZSoundContext *snd = &dat_sz->snd;
 
     if (!(dat_sz->dat))
         return AVERROR_INVALIDDATA;
 
-    AVStream *st = NULL;
+    AVStream *vst = NULL;
+    AVStream *ast = NULL;
     int ret;
 
     if (dat_sz->new_packet == 1) {
         dat_sz->pkt_i = 0;
         dat_sz->pkt_pos = 0;
         dat_sz->new_packet = 0;
+        dat_sz->ast_i = 0;
+        dat_sz->ast_cfg_done = 0;
+        dat_sz->processing_ast = 0;
     }
 
     unsigned long int config1, config2, config3, config4;
-    while (dat_sz->pkt_pos < dat_sz->pkt_size)
-    {
-        config1 = avio_rl32(dat_sz->dat);
-        config2 = avio_rl32(dat_sz->dat);
-        config3 = avio_rb32(dat_sz->dat);
-        config4 = avio_rb32(dat_sz->dat);
-        dat_sz->pkt_pos += 16;
+    int64_t pkt_pos;
+    while ((dat_sz->pkt_pos < dat_sz->pkt_size) || (dat_sz->processing_ast < 2)) {
+        pkt_pos = avio_tell(dat_sz->dat);
+        if (pkt_pos % 16)
+            break;
 
+        if (!dat_sz->ignore_frame_config) {
+            config1 = avio_rl32(dat_sz->dat);
+            config2 = avio_rl32(dat_sz->dat);
+            config3 = avio_rl32(dat_sz->dat);
+            config4 = avio_rl32(dat_sz->dat);
+            dat_sz->pkt_pos += 16;
+
+            if ((config1 == config2) && (config2 == config3) && (config3 == config4)) {
+                if (config1 == 0)
+                    break;
+            }
+        }
+
+        pkt_pos = avio_tell(dat_sz->dat);
         if (dat_sz->pkt_i == 0) {
-            ipu->prev_blocks = ipu->frame_blocks;
-            ipu->prev_x = ipu->x;
-            ipu->prev_y = ipu->y;
-
-            dat_sz->frame_res_changed = ((ipu->prev_x != ipu->x) && (ipu->prev_y != ipu->y)) ? 1 : 0;
+            config3 = av_bswap32(config3);
+            config4 = av_bswap32(config4);
 
             ipu->frame_size = config1;
-            ipu->frame_blocks = config2;
+            ipu->macroblocks = config2;
             ipu->is_p_picture = (config3 >> 24) & 0xff;
             ipu->ipic_q_scale_code = (config3 >> 16) & 0xff;
             ipu->ppic_q_scale_code = (config3 >> 8) & 0xff;
             ipu->x = (config3 & 0xff) << 4;
             ipu->y = ((config4 >> 24) & 0xff) << 4;
+            ipu->idcp_cfg = (config4 >> 16) & 0xff;
             ipu->ivf_ascn_cfg = (config4 >> 8) & 0xff;
             ipu->mp1_qscst_cfg = config4 & 0xff;
 
+            dat_sz->pkt_pos += ipu->frame_size;
+
             if (ps2fmv->video_stream_index == -1) {
-                st = avformat_new_stream(s, NULL);
-                if (!st)
+                vst = avformat_new_stream(s, NULL);
+                if (!vst)
                     return AVERROR(ENOMEM);
 
-                st->codecpar->codec_type   = AVMEDIA_TYPE_VIDEO;
-                st->codecpar->codec_id     = AV_CODEC_ID_IPU;
-                st->codecpar->width        = ipu->x;
-                st->codecpar->height       = ipu->y;
-                dat_sz->frame_res_set      = 1;
-                st->start_time             = 0;
-                ffstream(st)->need_parsing = AVSTREAM_PARSE_TIMESTAMPS;
-                avpriv_set_pts_info(st, 64, 1, 25);
-                ps2fmv->video_stream_index = st->index;
+                vst->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
+                vst->codecpar->codec_id = AV_CODEC_ID_IPU;
+                vst->codecpar->width = ipu->x;
+                vst->codecpar->height = ipu->y;
+                vst->start_time = 0;
+                ffstream(vst)->need_parsing = AVSTREAM_PARSE_FULL_RAW;
+                avpriv_set_pts_info(vst, 64, 1, 25);
+                ps2fmv->video_stream_index = vst->index;
 
-                if ((ret = ff_alloc_extradata(st->codecpar, IPU_EXTRADATA_SIZE) < 0))
+                if ((ret = ff_alloc_extradata(vst->codecpar, IPU_EXTRADATA_SIZE) < 0))
                     return ret;
 
-                if (st->codecpar->extradata_size != IPU_EXTRADATA_SIZE)
+                if (vst->codecpar->extradata_size != IPU_EXTRADATA_SIZE)
                     return AVERROR_INVALIDDATA;
 
-                AV_WB8(st->codecpar->extradata, 1);
-                AV_WB8(st->codecpar->extradata+1, 0);
-                AV_WB8(st->codecpar->extradata+2, 2);
+                AV_WB8(vst->codecpar->extradata, 1);
+                AV_WB8(vst->codecpar->extradata+1, 0);
+                AV_WB8(vst->codecpar->extradata+2, 2);
             } else {
                 if (!s->streams)
                     return AVERROR_INVALIDDATA;
                 if ((ps2fmv->video_stream_index < 0) | (ps2fmv->video_stream_index > s->nb_streams))
                     return AVERROR_INVALIDDATA;
 
-                st = s->streams[ps2fmv->video_stream_index];
-                if (st) {
-                    st->codecpar->width        = ipu->x;
-                    st->codecpar->height       = ipu->y;
-                    dat_sz->frame_res_set      = 1;
+                if (dat_sz->res_not_set) {
+                    vst = s->streams[ps2fmv->video_stream_index];
+                    if (vst) {
+                        vst->codecpar->width = ipu->x;
+                        vst->codecpar->height = ipu->y;
+                        dat_sz->res_not_set = 0;
+                    }
                 }
             }
-            AV_WB32(st->codecpar->extradata+IPU_EXTRADATA_FRAME_BLOCKS_OFFSET, ipu->frame_blocks);
-            if (ipu->prev_blocks)
-                AV_WB32(st->codecpar->extradata+IPU_EXTRADATA_PREV_FRAME_BLOCKS_OFFSET, ipu->prev_blocks);
+
+            dat_sz->pkt_i++;
 
             ret = av_get_packet(dat_sz->dat, pkt, ipu->frame_size);
             if (ret < 0)
                 return ret;
-            if (ret != ps2fmv->block_size)
+            if (ret != ipu->frame_size)
                 return AVERROR_INVALIDDATA;
 
-            pkt->pos = dat_sz->pkt_pos;
+            pkt->pos = pkt_pos;
             pkt->duration = 1;
             pkt->stream_index = ps2fmv->video_stream_index;
 
-            avio_skip(dat_sz->dat, ipu->frame_size);
+            uint8_t *ipu_frame_info = av_packet_new_side_data(pkt, AV_PKT_DATA_NEW_EXTRADATA, sizeof(IPUSquareSoftDATSZDecodingInfo));
+            if (!ipu_frame_info) {
+                av_log(s, AV_LOG_ERROR, "Failed to allocate IPU decoding info from dat+sz file pair.\n");
+                return AVERROR(ENOMEM);
+            }
+
+            IPUSquareSoftDATSZDecodingInfo info;
+            memset(&info, 0, sizeof(IPUSquareSoftDATSZDecodingInfo));
+            info.macroblocks = ipu->macroblocks;
+            info.is_p_picture = ipu->is_p_picture;
+            info.ipic_q_scale_code = ipu->ipic_q_scale_code;
+            info.ppic_q_scale_code = ipu->ppic_q_scale_code;
+            info.ivf_ascn_cfg = ipu->ivf_ascn_cfg;
+            info.idcp_cfg = ipu->idcp_cfg;
+            info.mp1_qscst_cfg = ipu->mp1_qscst_cfg;
+            ff_ipu_upload_decoding_info_from_dat_sz_packet(pkt, &info);
+
             return ret;
+        } else if (dat_sz->pkt_i == 1) {
+            if (!dat_sz->ast_cfg_done) {
+                if ((config1 == config2) && (config2 == config3) && (config3 == config4)) {
+                    snd->frame_size = config1;
+                    switch (snd->frame_size) {
+                        case 0x1510:
+                            snd->codec1_dd = 1;
+                            break;
+                        case 0x1c30:
+                            snd->codec1_psxc = 1;
+                            break;
+                        case 0x2000:
+                            snd->codec1_dd = 1;
+                            break;
+                        case 0x2a20:
+                            snd->codec1_dd = 1;
+                            snd->dual_tracks = 1;
+                            snd->codec1_size = 0x1510;
+                            break;
+                        case 0x3c00:
+                            snd->codec1_pcm_s16le = 1;
+                            break;
+                        case 0x4000:
+                            snd->codec1_dd = 1;
+                            snd->dual_tracks = 1;
+                            snd->codec1_size = 0x2000;
+                            break;
+                        case 0x5110:
+                            snd->codec1_pcm_s16le = 1;
+                            snd->codec2_dd = 1;
+                            snd->dual_codecs = 1;
+                            snd->codec1_size = 0x3c00;
+                            snd->codec2_size = 0x1510;
+                            break;
+                        case 0x6400:
+                            snd->codec1_pcm_s16le = 1;
+                            break;
+                        case 0x6620:
+                            snd->codec1_pcm_s16le = 1;
+                            snd->codec2_dd = 1;
+                            snd->dual_codecs = 1;
+                            snd->dual_tracks = 1;
+                            snd->one_codec1_track = 1;
+                            snd->codec1_size = 0x3c00;
+                            snd->codec2_size = 0x1510;
+                            break;
+                        case 0x7800:
+                            snd->codec1_pcm_s16le = 1;
+                            snd->dual_tracks = 1;
+                            snd->codec1_size = 0x3c00;
+                            break;
+                        case 0x8400:
+                            snd->codec1_pcm_s16le = 1;
+                            snd->codec2_dd = 1;
+                            snd->dual_codecs = 1;
+                            snd->codec1_size = 0x6400;
+                            snd->codec2_size = 0x2000;
+                            break;
+                        case 0x8d10:
+                            snd->codec1_pcm_s16le = 1;
+                            snd->codec2_dd = 1;
+                            snd->dual_codecs = 1;
+                            snd->dual_tracks = 1;
+                            snd->one_codec2_track = 1;
+                            snd->codec1_size = 0x3c00;
+                            snd->codec2_size = 0x1510;
+                            break;
+                        case 0xa220:
+                            snd->codec1_pcm_s16le = 1;
+                            snd->codec2_dd = 1;
+                            snd->dual_codecs = 1;
+                            snd->dual_tracks = 1;
+                            snd->codec1_size = 0x3c00;
+                            snd->codec2_size = 0x1510;
+                            break;
+                        case 0xa400:
+                            snd->codec1_pcm_s16le = 1;
+                            snd->codec1_pcm_s16le = 1;
+                            snd->dual_codecs = 1;
+                            snd->dual_tracks = 1;
+                            snd->one_codec1_track = 1;
+                            snd->codec1_size = 0x6400;
+                            snd->codec2_size = 0x2000;
+                            break;
+                        case 0xc800:
+                            snd->codec1_pcm_s16le = 1;
+                            snd->dual_tracks = 1;
+                            snd->codec1_size = 0x6400;
+                            break;
+                        case 0xc810:
+                            snd->ac3_bin = 1;
+                            break;
+                        case 0xe800:
+                            snd->codec1_pcm_s16le = 1;
+                            snd->codec2_dd = 1;
+                            snd->dual_codecs = 1;
+                            snd->dual_tracks = 1;
+                            snd->one_codec2_track = 1;
+                            snd->codec1_size = 0x6400;
+                            snd->codec2_size = 0x2000;
+                            break;
+                        case 0x10800:
+                            snd->codec1_pcm_s16le = 1;
+                            snd->codec2_dd = 1;
+                            snd->dual_codecs = 1;
+                            snd->dual_tracks = 1;
+                            snd->codec1_size = 0x6400;
+                            snd->codec2_size = 0x2000;
+                            break;
+                        default:
+                            av_log(s, AV_LOG_INFO, "unknown audio block size (%ld) \n", snd->frame_size);
+                            break;
+                    }
+                } else if (config1 == 0x1900) {
+                    snd->codec1_ima = 1;
+                    snd->frame_size = config1;
+                } else {
+                    av_log(s, AV_LOG_ERROR, "unknown audio frame configuration (config1 = %ld) \n", config1);
+                    return AVERROR_INVALIDDATA;
+                }
+                /* (todo) config1 has 0x50 and 0x51, respectively (FINAL FANTASY X) */
+
+                if (!snd->ac3_bin) {
+                    ps2fmv->audio_streams = (snd->dual_tracks && snd->dual_codecs && !snd->one_codec1_track && !snd->one_codec2_track)
+                                            ? 4 : (snd->dual_tracks && snd->dual_codecs && snd->one_codec1_track && !snd->one_codec2_track)
+                                            ? 3 : (snd->dual_tracks && snd->dual_codecs && !snd->one_codec1_track && snd->one_codec2_track)
+                                            ? 3 : (snd->dual_tracks && !snd->dual_codecs && !snd->one_codec1_track && !snd->one_codec2_track)
+                                            ? 2 : (!snd->dual_tracks && snd->dual_codecs && !snd->one_codec1_track && !snd->one_codec2_track)
+                                            ? 2 : 1;
+
+                    dat_sz->ignore_frame_config = (ps2fmv->audio_streams > 1);
+                    dat_sz->ast_delimiter = (snd->dual_tracks && snd->dual_codecs && !snd->one_codec1_track && !snd->one_codec2_track)
+                                          ? (ps2fmv->audio_streams / 2)
+                                          : (snd->dual_tracks && snd->dual_codecs && snd->one_codec1_track && !snd->one_codec2_track)
+                                          ? (ps2fmv->audio_streams - 2)
+                                          : (snd->dual_tracks && snd->dual_codecs && !snd->one_codec1_track && snd->one_codec2_track)
+                                          ? (ps2fmv->audio_streams - 1)
+                                          : (!snd->dual_tracks && snd->dual_codecs && !snd->one_codec1_track && !snd->one_codec2_track)
+                                          ? (ps2fmv->audio_streams / 2)
+                                          : ps2fmv->audio_streams;
+                }
+                dat_sz->pkt_pos += snd->frame_size;
+                if (snd->ac3_bin) {
+                    av_log(s, AV_LOG_ERROR, "unknown AC-3 data layout for this particular audio frame\n");
+                    return AVERROR_INVALIDDATA;
+                }
+
+                dat_sz->ast_cfg_done = 1;
+            }
+
+            if (ps2fmv->audio_stream_index == -1) {
+                enum AVCodecID codec;
+                int align;
+                for (int i = dat_sz->ast_i; i < ps2fmv->audio_streams; i++) {
+                    ast = NULL;
+                    dat_sz->ast_i++;
+
+                    if (i < dat_sz->ast_delimiter) {
+                        codec = (snd->codec1_ima)
+                              ? AV_CODEC_ID_ADPCM_IMA_SQUARE_PS2FMV
+                              : (snd->codec1_psxc)
+                              ? AV_CODEC_ID_ADPCM_PSXC_SQUARE_PS2FMV
+                              : (snd->codec1_pcm_s16le)
+                              ? AV_CODEC_ID_PCM_S16LE
+                              : (snd->codec1_dd)
+                              ? AV_CODEC_ID_AC3
+                              : AV_CODEC_ID_ANULL;
+                        align = (snd->codec1_ima) ? 256 * 2 : (snd->codec1_psxc) ? 144 * 2 : (snd->codec1_pcm_s16le) ? 512 * 2 : 0;
+
+                        if ((codec == AV_CODEC_ID_ANULL) && (align <= 0))
+                            return AVERROR_INVALIDDATA;
+
+                        ast = avformat_new_stream(s, NULL);
+                        if (!ast)
+                            return AVERROR(ENOMEM);
+
+                        if (codec == AV_CODEC_ID_AC3) {
+                            goto define_dolby_digital_codecpar;
+                        } else {
+                            ast->start_time = 0;
+                            ast->codecpar->codec_type = AVMEDIA_TYPE_AUDIO;
+                            ast->codecpar->codec_id = codec;
+                            ast->codecpar->ch_layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO;
+                            ast->codecpar->sample_rate = 48000;
+                            ast->codecpar->block_align = align;
+                            ps2fmv->audio_stream_index = ast->index;
+                        }
+
+                        avpriv_set_pts_info(ast, 64, 1, ast->codecpar->sample_rate);
+                    } else {
+                        codec = (snd->codec2_dd) ? AV_CODEC_ID_AC3 : AV_CODEC_ID_ANULL;
+
+                        if (codec == AV_CODEC_ID_ANULL)
+                            return AVERROR_INVALIDDATA;
+
+                        ast = avformat_new_stream(s, NULL);
+                        if (!ast)
+                            return AVERROR(ENOMEM);
+
+                        define_dolby_digital_codecpar:
+                        ast->start_time = 0;
+                        ast->codecpar->codec_type = AVMEDIA_TYPE_AUDIO;
+                        ast->codecpar->codec_id = codec;
+                        ps2fmv->audio_stream_index = ast->index;
+                        ffstream(ast)->need_parsing = AVSTREAM_PARSE_FULL;
+                    }
+                }
+                dat_sz->ast_i = 0;
+            } else {
+                if (!s->streams)
+                    return AVERROR_INVALIDDATA;
+                if ((ps2fmv->audio_stream_index < 0) | (ps2fmv->audio_stream_index > s->nb_streams))
+                    return AVERROR_INVALIDDATA;
+            }
+
+            for (int i = dat_sz->ast_i, ast_size; i < ps2fmv->audio_streams; i++) {
+                if (!dat_sz->processing_ast)
+                    dat_sz->processing_ast = 1;
+
+                switch (ps2fmv->audio_streams) {
+                    case 1:
+                        ast_size = snd->frame_size;
+                        break;
+                    default:
+                        ast_size = (i < dat_sz->ast_delimiter) ? snd->codec1_size : snd->codec2_size;
+                        break;
+                }
+
+                ast = s->streams[i + 1];
+
+                pkt_pos = avio_tell(dat_sz->dat);
+                ret = (ast->codecpar->codec_id != AV_CODEC_ID_AC3)
+                    ? av_get_packet(dat_sz->dat, pkt, ast_size)
+                    : square_ps2fmv_packetize_dolby_digital(dat_sz->dat, pkt, ast_size);
+                if (ast->codecpar->codec_id != AV_CODEC_ID_AC3) {
+                    if (ret < 0)
+                        return ret;
+                    if (ret != ast_size)
+                        return AVERROR_INVALIDDATA;
+                } else {
+                    if (ret <= 0)
+                        return ret;
+                }
+
+                pkt->pos = pkt_pos;
+                if (ast->codecpar->codec_id != AV_CODEC_ID_AC3) {
+                    pkt->duration = av_get_audio_frame_duration2(ast->codecpar, ast_size);
+                    av_log(s, AV_LOG_INFO, "packet duration = %lld\n", pkt->duration);
+                }
+                pkt->stream_index = i + 1;
+
+                dat_sz->ast_i++;
+                if (i == (ps2fmv->audio_streams - 1)) {
+                    dat_sz->ignore_frame_config = 0;
+                    dat_sz->pkt_i++;
+                    dat_sz->processing_ast = 2;
+                }
+                return ret;
+            }
         }
     }
 
-    if (dat_sz->pkt_pos == dat_sz->pkt_size)
-        dat_sz->incoming_packet = 2;
+    if (dat_sz->pkt_pos >= dat_sz->pkt_size) {
+        if ((dat_sz->processing_ast == 0) || (dat_sz->processing_ast == 2)) {
+            dat_sz->incoming_packet = 2;
+            if (dat_sz->incoming_packet == 2)
+                dat_sz->incoming_packet = 0;
+        }
+    }
 
     return 0;
 }
+
+#if 0
+/* This function is designed to fight off potential memory corruption coming from any AVIOContext object.
+ * Not necessary in practice as frequent reopening of the files can drain a hard drive's functional health,
+ * so should only be used as a last resort.
+ */
+static int square_ps2fmv_reopen(AVFormatContext *s)
+{
+    SquarePS2FMVDemuxContext *ps2fmv = s->priv_data;
+    SquarePS2FMVDATSZDemuxContext *dat_sz = &ps2fmv->dat_sz;
+    int ret;
+    int64_t pos, seek_ret;
+
+    if (dat_sz->dat && (dat_sz->dat != s->pb)) {
+        pos = avio_tell(dat_sz->dat);
+        ret = avio_close(dat_sz->dat);
+        if (ret < 0)
+            return ret;
+        ret = avio_open(&dat_sz->dat, dat_sz->dat_fn, AVIO_FLAG_READ);
+        if (ret < 0)
+            return ret;
+        seek_ret = avio_seek(dat_sz->dat, pos, SEEK_SET);
+        if (seek_ret < 0)
+            return ret;
+    }
+    if (dat_sz->sz && (dat_sz->sz != s->pb)) {
+        pos = avio_tell(dat_sz->sz);
+        ret = avio_close(dat_sz->sz);
+        if (ret < 0)
+            return ret;
+        ret = avio_open(&dat_sz->sz, dat_sz->sz_fn, AVIO_FLAG_READ);
+        if (ret < 0)
+            return ret;
+        seek_ret = avio_seek(dat_sz->sz, pos, SEEK_SET);
+        if (seek_ret < 0)
+            return ret;
+    }
+
+    return 0;
+}
+#endif
 
 static int read_packet(AVFormatContext *s, AVPacket *pkt)
 {
@@ -1139,10 +1662,6 @@ static int read_packet(AVFormatContext *s, AVPacket *pkt)
     int ret;
     int cannot_process_this_block;
 
-    #if 0
-    IPUInstructionQueue_QueuedInst = 0;
-    #endif
-
     if (ps2fmv->is_standalone_v1_dat == 10)
     {
         if (avio_feof(pb))
@@ -1150,17 +1669,11 @@ static int read_packet(AVFormatContext *s, AVPacket *pkt)
 
         pos = avio_tell(pb);
 
-        unsigned int *current_block_offset = &ps2fmv->block_offset[0];
-        unsigned int *next_block_offset = &ps2fmv->block_offset[1];
-
         ps2fmv->block_size = avio_rl32(pb);
         ps2fmv->block_frames = avio_rl32(pb);
 
         cannot_process_this_block =
             (!ps2fmv->block_size) || (ps2fmv->block_size > 0x40000);
-
-        *(current_block_offset) = pos + 8;
-        *(next_block_offset) = *(current_block_offset) + ps2fmv->block_size;
 
         if (!cannot_process_this_block) {
             ret = av_get_packet(pb, pkt, ps2fmv->block_size);
@@ -1169,33 +1682,20 @@ static int read_packet(AVFormatContext *s, AVPacket *pkt)
             if (ret != ps2fmv->block_size)
                 return AVERROR_INVALIDDATA;
 
-            pkt->pos = *(current_block_offset);
+            pkt->pos = pos + 8;
             pkt->duration = ps2fmv->block_frames;
             pkt->stream_index = ps2fmv->video_stream_index;
 
-            #if 0
-            if (!s->streams)
-                return AVERROR_INVALIDDATA;
-            if ((ps2fmv->video_stream_index < 0) | (ps2fmv->video_stream_index > s->nb_streams))
-                return AVERROR_INVALIDDATA;
-
-            uint8_t *ipu_inst_queue = av_packet_new_side_data(pkt, AV_PKT_DATA_NEW_EXTRADATA, sizeof(IPUInstructionQueueContext));
-            if (!ipu_inst_queue) {
-                av_log(s, AV_LOG_ERROR, "Failed to allocate IPU execution data.\n");
+            uint8_t *ipu_frame_info = av_packet_new_side_data(pkt, AV_PKT_DATA_NEW_EXTRADATA, sizeof(IPUSquareSoftDATSZDecodingInfo));
+            if (!ipu_frame_info) {
+                av_log(s, AV_LOG_ERROR, "Failed to allocate IPU decoding info from v1 dat file.\n");
                 return AVERROR(ENOMEM);
             }
 
-            /* only "queue" certain IPU instructions when we can't put execute them straight into our IPU decoder. */
-            ff_ipu_struct_register_class_info(pkt, "IPUInstructionQueueContext");
-            ff_ipu_queue_ctrl_exec(pkt, (IPUControlRegister){ 0, 0, 0, 1, 0, 0, 1, 1 }, 1);
-            #endif
-
-            #if 0
-            AVStream *st = s->streams[ps2fmv->video_stream_index];
-            ff_ipu_queue_inst_exec_from_start(pkt, (IPUBlockCommand){ IPU_CMD_IDEC }, (IPUIBDECArguments){ 1, 0, 0, 0, 0 }, 0, 0, st->codecpar->width, st->codecpar->height, 1);
-            #endif
-
-            avio_seek(pb, *(next_block_offset), SEEK_SET);
+            IPUSquareSoftDATSZDecodingInfo info;
+            memset(&info, 0, sizeof(IPUSquareSoftDATSZDecodingInfo));
+            info.idcp_cfg = ps2fmv->dat_sz.ipu.idcp_cfg;
+            ff_ipu_upload_decoding_info_from_dat_sz_packet(pkt, &info);
 
             return ret;
         } else {
@@ -1212,26 +1712,29 @@ static int read_packet(AVFormatContext *s, AVPacket *pkt)
         if ((avio_feof(dat_sz->sz)) && (avio_feof(dat_sz->dat)))
             return AVERROR_EOF;
 
-        size_t sz_pos = avio_tell(dat_sz->sz);
-        size_t dat_pos = avio_tell(dat_sz->dat);
-
         ret = square_ps2fmv_set_iq_read_from_sz(ps2fmv);
         if (ret < 0)
             return ret;
 
+        ps2fmv->reopen_cap++; /* (todo) gut */
         while ((!(avio_feof(dat_sz->sz))) && (!(avio_feof(dat_sz->dat))))
         {
-            sz_pos = avio_tell(dat_sz->sz);
-            dat_pos = avio_tell(dat_sz->dat);
-            if ((sz_pos == 0) && (!(dat_sz->stop_reading_iqtable))) {
+            if (!(dat_sz->stop_reading_iqtable)) {
                 ret = square_ps2fmv_read_iq_from_sz(s);
                 if (ret < 0)
                     return ret;
-
-                avio_seek(dat_sz->sz, dat_sz->frame_size_pos, SEEK_SET);
             }
 
             if (!(dat_sz->incoming_packet)) {
+                #if 0
+                if (ps2fmv->reopen_cap >= 10) {
+                    ret = square_ps2fmv_reopen(s);
+                    if (ret < 0)
+                        return ret;
+                    ps2fmv->reopen_cap = 0;
+                }
+                #endif
+
                 dat_sz->pkt_size = avio_rl32(dat_sz->sz);
                 if (!dat_sz->pkt_size)
                     return AVERROR_EOF;
@@ -1240,15 +1743,8 @@ static int read_packet(AVFormatContext *s, AVPacket *pkt)
                 dat_sz->new_packet = 1;
             } else {
                 ret = square_ps2fmv_read_sz_packet(s, pkt);
-                if (ret < 0)
+                if ((ret < 0) | (ret > 16))
                     return ret;
-
-                return ret;
-            }
-
-            if (dat_sz->incoming_packet == 2) {
-                avio_seek(dat_sz->dat, dat_pos + dat_sz->pkt_size, SEEK_SET);
-                dat_sz->incoming_packet = 0;
             }
         }
     }
@@ -1261,10 +1757,14 @@ static int read_close(AVFormatContext *s)
     SquarePS2FMVDemuxContext *ps2fmv = s->priv_data;
     SquarePS2FMVDATSZDemuxContext *dat_sz = &ps2fmv->dat_sz;
 
-    if ((ps2fmv->dat_sz_is_dat) && (dat_sz->dat) && (dat_sz->dat != s->pb))
+    if (dat_sz->dat && (dat_sz->dat != s->pb))
         avio_close(dat_sz->dat);
-    if ((ps2fmv->dat_sz_is_sz) && (dat_sz->sz) && (dat_sz->sz != s->pb))
+    if (dat_sz->sz && (dat_sz->sz != s->pb))
         avio_close(dat_sz->sz);
+    if (dat_sz->dat_fn)
+        av_freep(&dat_sz->dat_fn);
+    if (dat_sz->sz_fn)
+        av_freep(&dat_sz->sz_fn);
 
     return 0;
 }

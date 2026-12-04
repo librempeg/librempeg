@@ -792,6 +792,7 @@ extern const FFCodec ff_adpcm_procyon_decoder;
 extern const FFCodec ff_adpcm_psx_decoder;
 extern const FFCodec ff_adpcm_psx_encoder;
 extern const FFCodec ff_adpcm_psxc_decoder;
+extern const FFCodec ff_adpcm_psxc_square_ps2fmv_decoder;
 extern const FFCodec ff_adpcm_pt_decoder;
 extern const FFCodec ff_adpcm_rhetorex_decoder;
 extern const FFCodec ff_adpcm_sanyo_decoder;

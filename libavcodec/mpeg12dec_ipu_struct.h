@@ -35,6 +35,8 @@ typedef struct IPUContext {
     int d_picture;
     int dct_type_decode;
     int mb_count;
+
+    void *our_extradata;
 } IPUContext;
 
 int ipu_get_macroblock_type(IPUContext *ipu, int x, int y);

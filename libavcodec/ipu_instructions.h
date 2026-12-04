@@ -6,6 +6,7 @@
 #include "mpeg12dec_export.h"
 #include "mpeg12dec_ipu_struct.h"
 
+#if 0
 /**
  * IPUClassDescriptor
  */
@@ -15,6 +16,14 @@ typedef struct IPUClassDescriptor {
     int name_size;
     char *name;
 } IPUClassDescriptor;
+
+/**
+ * IPUClassDescriptorAlt
+ */
+typedef struct IPUClassDescriptorAlt {
+    unsigned long int class_id;
+    int class_size;
+} IPUClassDescriptorAlt;
 
 /**
  * IPUBlockCommand
@@ -100,7 +109,6 @@ typedef struct IPUControlExecutionContext {
     IPUControlRegister ctrl;
 } IPUControlExecutionContext;
 
-#if 0
 void ff_ipu_queue_inst_exec_from_start(AVPacket *avpkt, IPUBlockCommand next_cmd, IPUBlockDecArguments next_args, int x, int y, int max_x, int max_y, int is_busy);
 
 void ff_ipu_execute_queued_ctrl(IPUInstructionQueueType iq_type, IPUInstructionQueueContext *iq, IPUInstructionExecutionContext *ie);
@@ -199,9 +207,7 @@ void ff_ipu_close_block_inst_comm(AVCodecContext *avctx);
 size_t ff_ipu_calc_priv_data_skip_to_ipu_iec_ctx(AVCodecContext *avctx);
 
 int ff_ipu_new_inst_queue(IPUInstructionQueueContext *queue_store);
-#endif
 
-#if 0
 /**
  * Creates a named class descriptor around any given struct,
  * based on their very names.
@@ -237,8 +243,20 @@ void ff_ipu_queue_ctrl_exec2(AVPacket *avpkt, const uint32_t ctrl, int is_busy);
 void ff_ipu_close_ipu_context(AVCodecContext *avctx);
 #endif
 
+typedef struct IPUSquareSoftDATSZDecodingInfo {
+    int macroblocks;
+    int is_p_picture;
+    int ipic_q_scale_code;
+    int ppic_q_scale_code;
+    int ivf_ascn_cfg;
+    int idcp_cfg;
+    int mp1_qscst_cfg;
+} IPUSquareSoftDATSZDecodingInfo;
+
 void ff_ipu_ctrl_exec(IPUContext *ipu, const uint32_t ipu_ctrl);
 
 int ff_ipu_cmd_exec(IPUContext *ipu, AVFrame *frame, const uint32_t ipu_cmd, const int mb_id, const int x, const int y);
+
+void ff_ipu_upload_decoding_info_from_dat_sz_packet(AVPacket *avpkt, IPUSquareSoftDATSZDecodingInfo *info);
 
 #endif /* AVCODEC_IPU_INSTRUCTIONS_H */

@@ -2770,8 +2770,8 @@ const FFCodec ff_mpegvideo_decoder = {
 #define IPU_EXTRADATA_SIZE 3 + (2 + 64) + (2 + 64) + 4 + 4
 #define IPU_EXTRADATA_INTRA_QUANT_MATRIX_OFFSET 3
 #define IPU_EXTRADATA_NONINTRA_QUANT_MATRIX_OFFSET 3 + (2 + 64)
-#define IPU_EXTRADATA_FRAME_BLOCKS_OFFSET 3 + (2 + 64) + (2 + 64)
-#define IPU_EXTRADATA_PREV_FRAME_BLOCKS_OFFSET 3 + (2 + 64) + (2 + 64) + 4
+#define IPU_EXTRADATA_MACROBLOCKS_OFFSET 3 + (2 + 64) + (2 + 64)
+#define IPU_EXTRADATA_PREV_MACROBLOCKS_OFFSET 3 + (2 + 64) + (2 + 64) + 4
 
 // (todo) come up with "control"/"command"-like listing extradata system for our IPU codec.
 // this is to better simulate PS2 IPU processing. (getting closer...)
@@ -3062,15 +3062,18 @@ skip_mb:
 static int ipu_decode_frame_squaresoft1(AVCodecContext *avctx, AVFrame *frame)
 {
     IPUContext *s = avctx->priv_data;
+    IPUSquareSoftDATSZDecodingInfo *info = (IPUSquareSoftDATSZDecodingInfo*)s->our_extradata;
     int ret;
 
+    if (!info)
+        return AVERROR_INVALIDDATA;
     if (s->has_ipu_ctrl_byte)
         return AVERROR_INVALIDDATA;
     if (s->ipu_variant != IPU_SQUARESOFT1)
         return AVERROR_INVALIDDATA;
 
     ff_ipu_ctrl_exec(s, 0x40000000L);
-    ff_ipu_ctrl_exec(s, 0x1200000);
+    ff_ipu_ctrl_exec(s, 0x1200000 | (info->idcp_cfg << 16));
 
     for (int i = 0, x = 0, y = 0; i < s->macroblocks; i++) {
         if ((ret = ff_ipu_cmd_exec(s, frame, 0x10010000L, i, x, y)) < 0)
@@ -3088,6 +3091,27 @@ static int ipu_decode_frame_squaresoft1(AVCodecContext *avctx, AVFrame *frame)
     return 0;
 }
 
+
+static int ipu_decode_frame_squaresoft2(AVCodecContext *avctx, AVFrame *frame)
+{
+    IPUContext *s = avctx->priv_data;
+    IPUSquareSoftDATSZDecodingInfo *info = (IPUSquareSoftDATSZDecodingInfo*)s->our_extradata;
+    int ret;
+
+    if (!info)
+        return AVERROR_INVALIDDATA;
+    if (s->has_ipu_ctrl_byte)
+        return AVERROR_INVALIDDATA;
+    if (s->ipu_variant != IPU_SQUARESOFT2)
+        return AVERROR_INVALIDDATA;
+
+    int ctrl_inst1 = 0x1200000 | (info->ivf_ascn_cfg << 20) | (info->mp1_qscst_cfg << 22);
+    ff_ipu_ctrl_exec(s, ctrl_inst1);
+    ff_ipu_ctrl_exec(s, ctrl_inst1 | 0x40000000);
+
+    return 0;
+}
+
 static int ipu_decode_frame2(AVCodecContext *avctx, AVFrame *frame)
 {
     IPUContext *s = avctx->priv_data;
@@ -3101,6 +3125,8 @@ static int ipu_decode_frame2(AVCodecContext *avctx, AVFrame *frame)
                     return ret;
                 break;
             default:
+                if ((ret = ipu_decode_frame_squaresoft2(avctx, frame)) < 0)
+                    return ret;
                 break;
         }
     } else {
@@ -3157,6 +3183,11 @@ static int ipu_decode_frame(AVCodecContext *avctx, AVFrame *frame,
             }
             s->nonintra_matrix_uploaded = 1;
         }
+    }
+
+    if (avpkt->side_data && (avpkt->side_data_elems == 1)) {
+        if ((avpkt->side_data[0].type == AV_PKT_DATA_NEW_EXTRADATA) && avpkt->side_data[0].size)
+            s->our_extradata = avpkt->side_data[0].data;
     }
 
     if ((ret = ipu_decode_frame2(avctx, frame)) < 0)
