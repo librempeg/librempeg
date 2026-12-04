@@ -765,6 +765,7 @@ extern const FFInputFormat  ff_vcmus_demuxer;
 extern const FFInputFormat  ff_vgs_demuxer;
 extern const FFInputFormat  ff_vid1_demuxer;
 extern const FFInputFormat  ff_vig_demuxer;
+extern const FFInputFormat  ff_visa_demuxer;
 extern const FFInputFormat  ff_vividas_demuxer;
 extern const FFInputFormat  ff_vivo_demuxer;
 extern const FFInputFormat  ff_vmd_demuxer;

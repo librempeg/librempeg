@@ -886,6 +886,7 @@ OBJS-$(CONFIG_VCMUS_DEMUXER)             += vcmus.o pcm.o
 OBJS-$(CONFIG_VGS_DEMUXER)               += vgs.o pcm.o
 OBJS-$(CONFIG_VID1_DEMUXER)              += vid1.o
 OBJS-$(CONFIG_VIG_DEMUXER)               += vig.o pcm.o
+OBJS-$(CONFIG_VISA_DEMUXER)              += visa.o pcm.o
 OBJS-$(CONFIG_VIVIDAS_DEMUXER)           += vividas.o
 OBJS-$(CONFIG_VIVO_DEMUXER)              += vivo.o
 OBJS-$(CONFIG_VMD_DEMUXER)               += sierravmd.o
