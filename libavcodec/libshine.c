@@ -19,7 +19,13 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
+#include "config.h"
+
+#if HAVE_SHINE_SHINE_H
+#include <shine/shine.h>
+#else
 #include <shine/layer3.h>
+#endif
 
 #include "libavutil/channel_layout.h"
 #include "libavutil/intreadwrite.h"
@@ -31,6 +37,18 @@
 #include "mpegaudiodecheader.h"
 
 #define BUFFER_SIZE (4096 * 20)
+
+/* shine 3.x, before its API moved to shine.h, under the 4.0 names. */
+#if !HAVE_SHINE_SHINE_H
+#define SHINE_MONO         MONO
+#define SHINE_JOINT_STEREO JOINT_STEREO
+#define bitrate            bitr
+/**
+ * Delay of the analysis filterbank, polyphase (240) and MDCT (288), as broken
+ * down in LAME's libmp3lame/encoder.h. shine adds no padding of its own.
+ */
+#define shine_encoder_delay(shine) 528
+#endif
 
 typedef struct SHINEContext {
     shine_config_t  config;
@@ -46,18 +64,24 @@ static av_cold int libshine_encode_init(AVCodecContext *avctx)
 
     shine_set_config_mpeg_defaults(&s->config.mpeg);
     if (avctx->bit_rate)
-        s->config.mpeg.bitr = avctx->bit_rate / 1000;
-    s->config.mpeg.mode = avctx->ch_layout.nb_channels == 2 ? STEREO : MONO;
+        s->config.mpeg.bitrate = avctx->bit_rate / 1000;
+#if HAVE_SHINE_SHINE_H
+    if (avctx->compression_level != FF_COMPRESSION_DEFAULT)
+        s->config.mpeg.quality = avctx->compression_level;
+#endif
+    s->config.mpeg.mode = avctx->ch_layout.nb_channels == 2 ? SHINE_JOINT_STEREO
+                                                            : SHINE_MONO;
     s->config.wave.samplerate = avctx->sample_rate;
-    s->config.wave.channels   = avctx->ch_layout.nb_channels == 2 ? PCM_STEREO : PCM_MONO;
-    if (shine_check_config(s->config.wave.samplerate, s->config.mpeg.bitr) < 0) {
+    s->config.wave.channels   = avctx->ch_layout.nb_channels;
+    if (shine_check_config(s->config.wave.samplerate, s->config.mpeg.bitrate) < 0) {
         av_log(avctx, AV_LOG_ERROR, "invalid configuration\n");
         return AVERROR(EINVAL);
     }
     s->shine = shine_initialise(&s->config);
     if (!s->shine)
         return AVERROR(ENOMEM);
-    avctx->frame_size = shine_samples_per_pass(s->shine);
+    avctx->frame_size      = shine_samples_per_pass(s->shine);
+    avctx->initial_padding = shine_encoder_delay(s->shine) + MP3_DECODER_DELAY;
     ff_af_queue_init(avctx, &s->afq);
     return 0;
 }
@@ -66,7 +90,7 @@ static int libshine_encode_frame(AVCodecContext *avctx, AVPacket *avpkt,
                                  const AVFrame *frame, int *got_packet_ptr)
 {
     SHINEContext *s = avctx->priv_data;
-    MPADecodeHeader hdr;
+    MPADecodeHeader2 hdr;
     unsigned char *data;
     int written;
     int ret, len;
@@ -92,7 +116,7 @@ static int libshine_encode_frame(AVCodecContext *avctx, AVPacket *avpkt,
 
     if (s->buffer_index < 4 || !s->afq.frame_count)
         return 0;
-    if (avpriv_mpegaudio_decode_header(&hdr, AV_RB32(s->buffer))) {
+    if (ff_mpegaudio_decode_header(&hdr, AV_RB32(s->buffer))) {
         av_log(avctx, AV_LOG_ERROR, "free format output not supported\n");
         return -1;
     }

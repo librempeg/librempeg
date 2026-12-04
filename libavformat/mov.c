@@ -197,6 +197,32 @@ static int mov_read_mac_string(MOVContext *c, AVIOContext *pb, int len,
     return p - dst;
 }
 
+static void mov_read_compressor_name(AVIOContext *pb, int prefer_utf8,
+                                     char dst[3 * 31 + 1])
+{
+    uint8_t field[32] = { 0 }, byte;
+    const uint8_t *p = field + 1, *end;
+    int size = avio_read(pb, field, sizeof(field));
+    int len = FFMIN(field[0], sizeof(field) - 1);
+    int32_t cp;
+
+    if (size <= len)
+        return;
+    end = p + len;
+    if (prefer_utf8) {
+        while (p < end)
+            if (av_utf8_decode(&cp, &p, end, AV_UTF8_FLAG_ACCEPT_NON_CHARACTERS) < 0)
+                goto mac_roman;
+        memcpy(dst, field + 1, len);
+        dst[len] = 0;
+        return;
+    }
+mac_roman:
+    for (p = field + 1; p < end; p++)
+        PUT_UTF8(*p < 0x80 ? *p : mac_to_unicode[*p - 0x80], byte, *dst++ = byte;);
+    *dst = 0;
+}
+
 /**
  * Get the requested item.
  */
@@ -285,11 +311,12 @@ static int mov_read_covr(MOVContext *c, AVIOContext *pb, int type, int len)
     return 0;
 }
 
-// 3GPP TS 26.244
 static int mov_metadata_loci(MOVContext *c, AVIOContext *pb, unsigned len)
 {
     char language[4] = { 0 };
-    char buf[200], place[100];
+    /* Keep the 99-byte limit plus a byte to check the UTF-8 boundary. */
+    char buf[200], place[101];
+    size_t prefix_len;
     uint16_t langcode = 0;
     int32_t longitude, latitude, altitude;
     int64_t lat, lon, alt;
@@ -306,6 +333,10 @@ static int mov_metadata_loci(MOVContext *c, AVIOContext *pb, unsigned len)
     len -= 6;
 
     len -= avio_get_str(pb, len, place, sizeof(place));
+    prefix_len = av_strnlen(place, sizeof(place) - 2);
+    while (prefix_len > 0 && ((uint8_t)place[prefix_len] & 0xc0) == 0x80)
+        prefix_len--;
+    place[prefix_len] = 0;
     if (len < 1) {
         av_log(c->fc, AV_LOG_ERROR, "place name too long\n");
         return AVERROR_INVALIDDATA;
@@ -3054,14 +3085,8 @@ static int mov_codec_id(AVStream *st, uint32_t format)
 static void mov_parse_stsd_video(MOVContext *c, AVIOContext *pb,
                                  AVStream *st, MOVStreamContext *sc)
 {
-    uint8_t codec_name[32] = { 0 };
-    int64_t stsd_start;
-    unsigned int len;
+    char codec_name[3 * 31 + 1] = { 0 };
     uint32_t id = 0;
-
-    /* The first 16 bytes of the video sample description are already
-     * read in ff_mov_read_stsd_entries() */
-    stsd_start = avio_tell(pb) - 16;
 
     if (c->isom) {
         avio_skip(pb, 2);  /* pre_defined */
@@ -3084,12 +3109,7 @@ static void mov_parse_stsd_video(MOVContext *c, AVIOContext *pb,
     avio_rb32(pb); /* data size, always 0 */
     avio_rb16(pb); /* frames per samples */
 
-    len = avio_r8(pb); /* codec name, pascal string */
-    if (len > 31)
-        len = 31;
-    mov_read_mac_string(c, pb, len, codec_name, sizeof(codec_name));
-    if (len < 31)
-        avio_skip(pb, 31 - len);
+    mov_read_compressor_name(pb, c->isom || id == MKTAG('F', 'F', 'M', 'P'), codec_name);
 
     if (codec_name[0])
         av_dict_set(&st->metadata, "encoder", codec_name, 0);
@@ -3105,14 +3125,9 @@ static void mov_parse_stsd_video(MOVContext *c, AVIOContext *pb,
         !strncmp(codec_name, "Sorenson H263", 13))
         st->codecpar->codec_id = AV_CODEC_ID_FLV1;
 
-    st->codecpar->bits_per_coded_sample = avio_rb16(pb); /* depth */
-
-    avio_seek(pb, stsd_start, SEEK_SET);
-
-    if (ff_get_qtpalette(st->codecpar->codec_id, pb, sc->palette)) {
-        st->codecpar->bits_per_coded_sample &= 0x1F;
+    if (ff_get_qtpalette(st->codecpar->codec_id, pb,
+                         &st->codecpar->bits_per_coded_sample, sc->palette))
         sc->has_palette = 1;
-    }
 }
 
 static int mov_parse_stsd_audio(MOVContext *c, AVIOContext *pb,
