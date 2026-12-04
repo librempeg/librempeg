@@ -280,6 +280,7 @@ extern const FFInputFormat  ff_gif_demuxer;
 extern const FFOutputFormat ff_gif_muxer;
 extern const FFInputFormat  ff_gsm_demuxer;
 extern const FFOutputFormat ff_gsm_muxer;
+extern const FFInputFormat  ff_gsnd_demuxer;
 extern const FFInputFormat  ff_gxf_demuxer;
 extern const FFOutputFormat ff_gxf_muxer;
 extern const FFInputFormat  ff_h261_demuxer;
