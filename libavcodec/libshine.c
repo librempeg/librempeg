@@ -80,7 +80,7 @@ static av_cold int libshine_encode_init(AVCodecContext *avctx)
     s->shine = shine_initialise(&s->config);
     if (!s->shine)
         return AVERROR(ENOMEM);
-    avctx->frame_size = shine_samples_per_pass(s->shine);
+    avctx->frame_size      = shine_samples_per_pass(s->shine);
     avctx->initial_padding = shine_encoder_delay(s->shine) + MP3_DECODER_DELAY;
     ff_af_queue_init(avctx, &s->afq);
     return 0;
@@ -90,7 +90,7 @@ static int libshine_encode_frame(AVCodecContext *avctx, AVPacket *avpkt,
                                  const AVFrame *frame, int *got_packet_ptr)
 {
     SHINEContext *s = avctx->priv_data;
-    MPADecodeHeader hdr;
+    MPADecodeHeader2 hdr;
     unsigned char *data;
     int written;
     int ret, len;
@@ -116,7 +116,7 @@ static int libshine_encode_frame(AVCodecContext *avctx, AVPacket *avpkt,
 
     if (s->buffer_index < 4 || !s->afq.frame_count)
         return 0;
-    if (avpriv_mpegaudio_decode_header(&hdr, AV_RB32(s->buffer))) {
+    if (ff_mpegaudio_decode_header(&hdr, AV_RB32(s->buffer))) {
         av_log(avctx, AV_LOG_ERROR, "free format output not supported\n");
         return -1;
     }
