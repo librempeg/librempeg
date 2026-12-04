@@ -49,8 +49,8 @@ static int read_probe(const AVProbeData *p)
 static int read_header(AVFormatContext *s)
 {
     int align, rate, channels, ret;
-    char title[0x11] = { 0 };
     AVIOContext *pb = s->pb;
+    char title[17] = { 0 };
     AVStream *st;
 
     avio_skip(pb, 8);
@@ -62,13 +62,13 @@ static int read_header(AVFormatContext *s)
     if (align <= 0 || rate <= 0 || channels <= 0 || channels >= INT_MAX/align)
         return AVERROR_INVALIDDATA;
 
+    avio_seek(pb, 40, SEEK_SET);
+    if ((ret = avio_get_str(pb, 16, title, sizeof(title))) < 0)
+        return ret;
+
     st = avformat_new_stream(s, NULL);
     if (!st)
         return AVERROR(ENOMEM);
-
-    avio_seek(pb, 40, SEEK_SET);
-    if ((ret = avio_get_str(pb, 0x10, title, sizeof(title))) < 0)
-        return ret;
 
     if (title[0] != '\0')
         av_dict_set(&st->metadata, "title", title, 0);
