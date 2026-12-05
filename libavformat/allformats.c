@@ -459,6 +459,7 @@ extern const FFInputFormat  ff_mus_demuxer;
 extern const FFInputFormat  ff_musc_demuxer;
 extern const FFInputFormat  ff_musx_demuxer;
 extern const FFInputFormat  ff_mv_demuxer;
+extern const FFInputFormat  ff_mvast0_demuxer;
 extern const FFInputFormat  ff_mvi_demuxer;
 extern const FFInputFormat  ff_mvr_demuxer;
 extern const FFInputFormat  ff_mxf_demuxer;

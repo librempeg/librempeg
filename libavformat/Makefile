@@ -568,6 +568,7 @@ OBJS-$(CONFIG_MUS_DEMUXER)               += mus.o
 OBJS-$(CONFIG_MUSC_DEMUXER)              += musc.o pcm.o
 OBJS-$(CONFIG_MUSX_DEMUXER)              += musx.o pcm.o
 OBJS-$(CONFIG_MV_DEMUXER)                += mvdec.o
+OBJS-$(CONFIG_MVAST0_DEMUXER)            += mvast0.o pcm.o
 OBJS-$(CONFIG_MVI_DEMUXER)               += mvi.o
 OBJS-$(CONFIG_MVR_DEMUXER)               += mvrdec.o
 OBJS-$(CONFIG_MXF_DEMUXER)               += mxfdec.o mxf.o
