@@ -85,7 +85,7 @@ static int read_header(AVFormatContext *s)
     switch (codec) {
     case 4:
         codec = AV_CODEC_ID_ADPCM_NDSP;
-        align = 0x20 + 0x8000 * channels;
+        align = 0x8000 * channels;
         gsnd->skip = 0x20;
         break;
     case 8:
@@ -192,7 +192,7 @@ static int read_packet(AVFormatContext *s, AVPacket *pkt)
         return AVERROR_EOF;
 
     avio_skip(pb, gsnd->skip);
-    ret = av_get_packet(pb, pkt, par->block_align - gsnd->skip);
+    ret = av_get_packet(pb, pkt, par->block_align);
 
     pkt->flags &= ~AV_PKT_FLAG_CORRUPT;
     pkt->stream_index = 0;
