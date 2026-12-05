@@ -375,6 +375,8 @@ static int wav_read_header(AVFormatContext *s)
     WAVDemuxContext *wav = s->priv_data;
     int ret, got_fmt = 0, got_xma2 = 0;
     int64_t next_tag_ofs, data_ofs = -1;
+    int64_t seek_pos = 0;
+    int seek_entries = 0;
     int64_t filesize;
 
     wav->unaligned = avio_tell(s->pb) & 1;
@@ -532,6 +534,14 @@ static int wav_read_header(AVFormatContext *s)
         case MKTAG('b', 'e', 'x', 't'):
             if ((ret = wav_parse_bext_tag(s, size)) < 0)
                 return ret;
+            break;
+        case MKTAG('s', 'e', 'e', 'k'):
+            if (got_fmt &&
+                st->codecpar->codec_id == AV_CODEC_ID_OPUS &&
+                st->codecpar->codec_tag == 0x3041) {
+                seek_pos = avio_tell(pb);
+                seek_entries = size / 2;
+            }
             break;
         case MKTAG('S','M','V','0'):
             if (!got_fmt) {
@@ -716,7 +726,48 @@ break_loop:
     if (sample_count)
         st->duration = sample_count;
 
-    if (st->codecpar->codec_id == AV_CODEC_ID_PCM_S32LE &&
+    if (st->codecpar->codec_id == AV_CODEC_ID_OPUS &&
+        seek_pos > 0 && seek_entries > 0) {
+        const int nb_channels = st->codecpar->ch_layout.nb_channels;
+        const int64_t last_pos = avio_tell(pb);
+        int64_t frame_pos = last_pos;
+
+        ret = ff_alloc_extradata(st->codecpar, 21 + nb_channels);
+        if (ret < 0)
+            return ret;
+        memset(st->codecpar->extradata, 0, st->codecpar->extradata_size);
+
+        memcpy(st->codecpar->extradata, "OpusHead", 8);
+        st->codecpar->extradata[8] = 1;
+        st->codecpar->extradata[9] = nb_channels;
+        AV_WL16(st->codecpar->extradata + 10, 312);
+        AV_WL32(st->codecpar->extradata + 12, 48000);
+        st->codecpar->extradata[18] = 1;
+        st->codecpar->extradata[19] = nb_channels/2 + (nb_channels&1);
+        st->codecpar->extradata[20] = nb_channels/2;
+
+        for (int c = 0; c < nb_channels; c++)
+            st->codecpar->extradata[21 + c] = c;
+
+        avio_seek(pb, seek_pos, SEEK_SET);
+        for (int i = 0; i < seek_entries; i++) {
+            int pkt_size = avio_rl16(pb);
+
+            if (avio_feof(s->pb))
+                return AVERROR_INVALIDDATA;
+
+            if (pkt_size <= 0)
+                return AVERROR_INVALIDDATA;
+
+            if ((ret = av_add_index_entry(st, frame_pos, i * 960LL,
+                                          pkt_size, 0, AVINDEX_KEYFRAME)) < 0)
+                return ret;
+            frame_pos += pkt_size;
+        }
+
+        ffstream(st)->need_parsing = AVSTREAM_PARSE_HEADERS;
+        avio_seek(pb, last_pos, SEEK_SET);
+    } else if (st->codecpar->codec_id == AV_CODEC_ID_PCM_S32LE &&
         st->codecpar->block_align == st->codecpar->ch_layout.nb_channels * 4 &&
         st->codecpar->bits_per_coded_sample == 32 &&
         st->codecpar->extradata_size == 2 &&
@@ -847,7 +898,24 @@ smv_out:
         wav->data_end = avio_tell(s->pb) + left;
     }
 
-    if (st->codecpar->codec_id == AV_CODEC_ID_ATRAC3P ||
+    if (st->codecpar->codec_id == AV_CODEC_ID_OPUS &&
+        st->codecpar->codec_tag == 0x3041) {
+        const int64_t pos = avio_tell(s->pb);
+        FFStream *const sti = ffstream(st);
+        AVIndexEntry *e;
+
+        size = 0;
+        for (int n = 0; n < sti->nb_index_entries; n++) {
+            e = &sti->index_entries[n];
+            if (pos == e->pos) {
+                size = e->size;
+                break;
+            }
+        }
+
+        if (size == 0)
+            return AVERROR(EIO);
+    } else if (st->codecpar->codec_id == AV_CODEC_ID_ATRAC3P ||
         st->codecpar->codec_id == AV_CODEC_ID_ADPCM_IMA_XBOX) {
         size = FFMIN(st->codecpar->block_align, left);
     } else {
@@ -898,6 +966,7 @@ static int wav_read_seek(AVFormatContext *s,
     case AV_CODEC_ID_XMA2:
     case AV_CODEC_ID_WWVORBIS:
     case AV_CODEC_ID_ADPCM_IMA_WAV:
+    case AV_CODEC_ID_OPUS:
         /* use generic seeking with dynamically generated indexes */
         return -1;
     default:
