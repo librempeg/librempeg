@@ -2564,6 +2564,8 @@ fail:
 static int http_proxy_write(URLContext *h, const uint8_t *buf, int size)
 {
     HTTPContext *s = h->priv_data;
+    s->hd->flags &= ~AVIO_FLAG_NONBLOCK;
+    s->hd->flags |= h->flags & AVIO_FLAG_NONBLOCK;
     return ffurl_write(s->hd, buf, size);
 }
 
@@ -2587,6 +2589,8 @@ static int http_proxy_read(URLContext *h, uint8_t *buf, int size)
         s->buf_ptr += len;
         return len;
     }
+    s->hd->flags &= ~AVIO_FLAG_NONBLOCK;
+    s->hd->flags |= h->flags & AVIO_FLAG_NONBLOCK;
     return ffurl_read(s->hd, buf, size);
 }
 
