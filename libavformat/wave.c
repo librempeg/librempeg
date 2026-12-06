@@ -91,9 +91,6 @@ static int read_header(AVFormatContext *s)
     if (!st)
         return AVERROR(ENOMEM);
 
-    if (codec == AV_CODEC_ID_MP3)
-        ffstream(st)->need_parsing = AVSTREAM_PARSE_FULL_RAW;
-
     st->start_time = 0;
     st->duration = duration;
     st->codecpar->codec_type = AVMEDIA_TYPE_AUDIO;
