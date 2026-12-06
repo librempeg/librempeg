@@ -289,6 +289,7 @@ OBJS-$(CONFIG_ESF_DEMUXER)               += esf.o pcm.o
 OBJS-$(CONFIG_ESMP_DEMUXER)              += esmp.o pcm.o
 OBJS-$(CONFIG_EXST_DEMUXER)              += exst.o pcm.o
 OBJS-$(CONFIG_FBLPCM_DEMUXER)            += fblpcm.o pcm.o
+OBJS-$(CONFIG_FEV_DEMUXER)               += fev.o
 OBJS-$(CONFIG_FFMETADATA_DEMUXER)        += ffmetadec.o
 OBJS-$(CONFIG_FFMETADATA_MUXER)          += ffmetaenc.o
 OBJS-$(CONFIG_FIFO_MUXER)                += fifo.o
