@@ -120,6 +120,9 @@ static int read_header(AVFormatContext *s)
         stream_size = avio_r32(pb);
         duration = avio_r32(pb);
 
+        if (avio_feof(pb))
+            return AVERROR_INVALIDDATA;
+
         switch (codec) {
         case 0:
             codec = (bom == 0xFEFF) ? AV_CODEC_ID_PCM_S16BE : AV_CODEC_ID_PCM_S16LE;
