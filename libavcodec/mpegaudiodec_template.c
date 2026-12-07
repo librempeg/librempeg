@@ -759,7 +759,8 @@ static int huffman_decode(MPADecodeContext *s, GranuleDef *g,
     int i;
     int last_pos, bits_left;
     VLC *vlc;
-    int end_pos = FFMIN(end_pos2, s->gb.size_in_bits - s->extrasize * 8);
+    GetBitContext *gb = &s->gb;
+    int end_pos = FFMIN(end_pos2, gb->size_in_bits - s->extrasize * 8);
 
     /* low frequencies (called big values) */
     s_index = 0;
@@ -785,14 +786,14 @@ static int huffman_decode(MPADecodeContext *s, GranuleDef *g,
         for (; j > 0; j--) {
             int exponent, x, y;
             int v;
-            int pos = get_bits_count(&s->gb);
+            int pos = get_bits_count(gb);
 
             if (pos >= end_pos){
                 switch_buffer(s, &pos, &end_pos, &end_pos2);
                 if (pos >= end_pos)
                     break;
             }
-            y = get_vlc2(&s->gb, vlctab, 7, 3);
+            y = get_vlc2(gb, vlctab, 7, 3);
 
             if (!y) {
                 g->sb_hybrid[s_index    ] =
@@ -811,18 +812,18 @@ static int huffman_decode(MPADecodeContext *s, GranuleDef *g,
                 if (x < 15) {
                     READ_FLIP_SIGN(g->sb_hybrid + s_index, RENAME(expval_table)[exponent] + x)
                 } else {
-                    x += get_bitsz(&s->gb, linbits);
+                    x += get_bitsz(gb, linbits);
                     v  = l3_unscale(x, exponent);
-                    if (get_bits1(&s->gb))
+                    if (get_bits1(gb))
                         v = -v;
                     g->sb_hybrid[s_index] = v;
                 }
                 if (y < 15) {
                     READ_FLIP_SIGN(g->sb_hybrid + s_index + 1, RENAME(expval_table)[exponent] + y)
                 } else {
-                    y += get_bitsz(&s->gb, linbits);
+                    y += get_bitsz(gb, linbits);
                     v  = l3_unscale(y, exponent);
-                    if (get_bits1(&s->gb))
+                    if (get_bits1(gb))
                         v = -v;
                     g->sb_hybrid[s_index + 1] = v;
                 }
@@ -833,9 +834,9 @@ static int huffman_decode(MPADecodeContext *s, GranuleDef *g,
                 if (x < 15) {
                     READ_FLIP_SIGN(g->sb_hybrid + s_index + !!y, RENAME(expval_table)[exponent] + x)
                 } else {
-                    x += get_bitsz(&s->gb, linbits);
+                    x += get_bitsz(gb, linbits);
                     v  = l3_unscale(x, exponent);
-                    if (get_bits1(&s->gb))
+                    if (get_bits1(gb))
                         v = -v;
                     g->sb_hybrid[s_index+!!y] = v;
                 }
@@ -850,13 +851,13 @@ static int huffman_decode(MPADecodeContext *s, GranuleDef *g,
     last_pos = 0;
     while (s_index <= 572) {
         int pos, code;
-        pos = get_bits_count(&s->gb);
+        pos = get_bits_count(gb);
         if (pos >= end_pos) {
             if (pos > end_pos2 && last_pos) {
                 /* some encoders generate an incorrect size for this
                    part. We must go back into the data */
                 s_index -= 4;
-                skip_bits_long(&s->gb, last_pos - pos);
+                skip_bits_long(gb, last_pos - pos);
                 av_log(s->avctx, AV_LOG_INFO, "overread, skip %d enddists: %d %d\n", last_pos - pos, end_pos-pos, end_pos2-pos);
                 if(s->err_recognition & (AV_EF_BITSTREAM|AV_EF_COMPLIANT))
                     s_index=0;
@@ -868,7 +869,7 @@ static int huffman_decode(MPADecodeContext *s, GranuleDef *g,
         }
         last_pos = pos;
 
-        code = get_vlc2(&s->gb, vlc->table, vlc->bits, 1);
+        code = get_vlc2(gb, vlc->table, vlc->bits, 1);
         ff_dlog(s->avctx, "t=%d code=%d\n", g->count1table_select, code);
         g->sb_hybrid[s_index + 0] =
         g->sb_hybrid[s_index + 1] =
@@ -884,7 +885,7 @@ static int huffman_decode(MPADecodeContext *s, GranuleDef *g,
         s_index += 4;
     }
     /* skip extension bits */
-    bits_left = end_pos2 - get_bits_count(&s->gb);
+    bits_left = end_pos2 - get_bits_count(gb);
     if (bits_left < 0 && (s->err_recognition & (AV_EF_BUFFER|AV_EF_COMPLIANT))) {
         av_log(s->avctx, AV_LOG_ERROR, "bits_left=%d\n", bits_left);
         s_index=0;
@@ -893,9 +894,9 @@ static int huffman_decode(MPADecodeContext *s, GranuleDef *g,
         s_index = 0;
     }
     memset(&g->sb_hybrid[s_index], 0, sizeof(*g->sb_hybrid) * (576 - s_index));
-    skip_bits_long(&s->gb, bits_left);
+    skip_bits_long(gb, bits_left);
 
-    i = get_bits_count(&s->gb);
+    i = get_bits_count(gb);
     switch_buffer(s, &i, &end_pos, &end_pos2);
 
     return 0;
