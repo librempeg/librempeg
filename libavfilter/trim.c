@@ -323,14 +323,13 @@ static int activate(AVFilterContext *ctx)
     return FFERROR_NOT_READY;
 }
 
-static int process_command(AVFilterContext *ctx, const char *cmd, const char *arg,
-                           char *res, int res_len, int flags)
+static int process_command(AVFilterContext *ctx, const char *cmd, const char *arg)
 {
     TrimContext *s = ctx->priv;
 
     if (s->disable_commands)
         return AVERROR(ENOSYS);
-    return ff_filter_process_command(ctx, cmd, arg, res, res_len, flags);
+    return ff_filter_process_command(ctx, cmd, arg);
 }
 
 #define OFFSET(x) offsetof(TrimContext, x)
