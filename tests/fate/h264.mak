@@ -206,6 +206,10 @@ FATE_H264  := $(FATE_H264:%=fate-h264-conformance-%)                    \
 
 FATE_H264-$(call FRAMECRC, H264, H264, H264_PARSER SCALE_FILTER) += $(FATE_H264_REINIT_TESTS:%=fate-h264-reinit-%)
 FATE_H264-$(call FRAMECRC, H264, H264, H264_PARSER) += $(FATE_H264)
+FATE_H264-$(call FRAMECRC, H264, H264, H264_PARSER NOISE_BSF ERROR_RESILIENCE) += \
+    fate-h264-slice-error-recovery-cabac \
+    fate-h264-slice-error-recovery-cavlc
+FATE_H264-$(call FRAMECRC, H264, H264, H264_PARSER CONCAT_PROTOCOL SUBFILE_PROTOCOL) += fate-h264-cavlc-chunks-overread
 FATE_H264-$(call FRAMEMD5, H264, H264, H264_PARSER) += fate-h264-extreme-plane-pred \
                                                   fate-h264-sps-reorder-transition
 FATE_H264-$(call FRAMEMD5, MOV,  H264) += fate-h264-crop-to-container
