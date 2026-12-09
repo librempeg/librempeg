@@ -34,12 +34,15 @@
 #include "libavutil/imgutils.h"
 #include "libavutil/pixfmt.h"
 #include "libavutil/timecode_internal.h"
+#include "adpcm_data.h"
 #include "avcodec.h"
 #include "codec.h"
 #include "codec_desc.h"
 #include "codec_internal.h"
 #include "codec_par.h"
 #include "decode.h"
+#include "g729.h"
+#include "gsm.h"
 #include "hwconfig.h"
 #include "libavutil/refstruct.h"
 #include "thread.h"
@@ -591,6 +594,12 @@ int av_get_bits_per_sample(enum AVCodecID codec_id)
     }
 }
 
+/* Duration of whole blocks, or 0 when it does not fit in an int. */
+static int blocks_duration(int blocks, int samples)
+{
+    return blocks <= INT_MAX / samples ? blocks * samples : 0;
+}
+
 static int get_audio_frame_duration(enum AVCodecID id, int sr, int ch, int ba,
                                     uint32_t tag, int bits_per_coded_sample, int64_t bitrate,
                                     uint8_t * extradata, int frame_size, int frame_bytes)
@@ -660,8 +669,8 @@ static int get_audio_frame_duration(enum AVCodecID id, int sr, int ch, int ba,
             }
         } else if (id == AV_CODEC_ID_ILBC) {
             switch (ba) {
-            case 38: return 160;
-            case 50: return 240;
+            case 38: return frame_bytes % ba ? 0 : blocks_duration(framecount, 160);
+            case 50: return frame_bytes % ba ? 0 : blocks_duration(framecount, 240);
             }
         }
     }
