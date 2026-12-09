@@ -58,6 +58,12 @@ FATE_AAC += fate-aac-al_sbr_ps_06_ur
 fate-aac-al_sbr_ps_06_ur: CMD = pcm -i $(TARGET_SAMPLES)/aac/al_sbr_ps_06_new.mp4
 fate-aac-al_sbr_ps_06_ur: REF = $(SAMPLES)/aac/al_sbr_ps_06_ur.s16
 
+# The references end with the last frame, without the samples that the SBR
+# delay holds back and draining returns.
+fate-aac-al_sbr_hq_cm_48_2 fate-aac-al_sbr_ps_04_ur fate-aac-al_sbr_ps_06_ur: SIZE_TOLERANCE = 3848
+fate-aac-al_sbr_hq_cm_48_5.1: SIZE_TOLERANCE = 11544
+fate-aac-al_sbr_hq_sr_48_2_fsaac48: SIZE_TOLERANCE = 1924
+
 FATE_AAC += fate-aac-ap05_48
 fate-aac-ap05_48: CMD = pcm -i $(TARGET_SAMPLES)/aac/ap05_48.mp4
 fate-aac-ap05_48: REF = $(SAMPLES)/aac/ap05_48.s16
@@ -166,6 +172,9 @@ fate-aac-fixed-al_sbr_hq_cm_48_5.1: REF = $(SAMPLES)/aac/al_sbr_hq_cm_48_5.1_reo
 FATE_AAC_FIXED += fate-aac-fixed-al_sbr_hq_sr_48_2_fsaac48
 fate-aac-fixed-al_sbr_hq_sr_48_2_fsaac48: CMD = pcm -c aac_fixed -i $(TARGET_SAMPLES)/aac/al_sbr_sr_48_2_fsaac48.mp4
 fate-aac-fixed-al_sbr_hq_sr_48_2_fsaac48: REF = $(SAMPLES)/aac/al_sbr_hq_sr_48_2_fsaac48.s16
+fate-aac-fixed-al_sbr_hq_cm_48_2: SIZE_TOLERANCE = 3848
+fate-aac-fixed-al_sbr_hq_cm_48_5.1: SIZE_TOLERANCE = 11544
+fate-aac-fixed-al_sbr_hq_sr_48_2_fsaac48: SIZE_TOLERANCE = 1924
 
 #FATE_AAC_FIXED += fate-aac-fixed-al_sbr_ps_06_ur
 #fate-aac-fixed-al_sbr_ps_06_ur: CMD = pcm -c aac_fixed-i $(TARGET_SAMPLES)/aac/al_sbr_ps_06_new.mp4
@@ -191,6 +200,7 @@ fate-aac-fixed-er_eld2000np_48_ep0: SIZE_TOLERANCE = 128
 
 fate-aac-ct%: CMD = pcm -i $(TARGET_SAMPLES)/aac/CT_DecoderCheck/$(@:fate-aac-ct-%=%)
 fate-aac-ct%: REF = $(SAMPLES)/aac/CT_DecoderCheck/aacPlusv2.wav
+fate-aac-ct%: SIZE_TOLERANCE = 3848
 
 FATE_AAC_CT_RAW = fate-aac-ct-sbr_i-ps_i.aac
 
