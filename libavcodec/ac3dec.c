@@ -93,12 +93,10 @@ static void ac3_downmix(AVCodecContext *avctx)
         !av_channel_layout_compare(&s->downmix_layout, &mono)) {
         av_channel_layout_uninit(&avctx->ch_layout);
         avctx->ch_layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_MONO;
-        s->downmixed = 1;
     } else if (avctx->ch_layout.nb_channels > 2 &&
              !av_channel_layout_compare(&s->downmix_layout, &stereo)) {
         av_channel_layout_uninit(&avctx->ch_layout);
         avctx->ch_layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO;
-        s->downmixed = 1;
     }
 }
 
