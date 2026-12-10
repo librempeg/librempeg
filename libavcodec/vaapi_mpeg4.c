@@ -89,7 +89,7 @@ static int vaapi_mpeg4_start_frame(AVCodecContext *avctx,
         },
         .vop_fcode_forward                = ctx->f_code,
         .vop_fcode_backward               = ctx->b_code,
-        .vop_time_increment_resolution    = avctx->framerate.num,
+        .vop_time_increment_resolution    = ff_mpeg4_vop_time_increment_resolution(avctx),
         .num_macroblocks_in_gob           = s->mb_width * H263_GOB_HEIGHT(s->height),
         .num_gobs_in_vop                  =
             (s->mb_width * s->mb_height) / (s->mb_width * H263_GOB_HEIGHT(s->height)),

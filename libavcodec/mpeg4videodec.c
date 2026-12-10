@@ -2653,10 +2653,11 @@ static int decode_studio_vol_header(Mpeg4DecContext *ctx, GetBitContext *gb)
     return 0;
 }
 
-static int decode_vol_header(Mpeg4DecContext *ctx, GetBitContext *gb)
+static int decode_vol_header(Mpeg4DecContext *ctx, GetBitContext *gb, int parse_only)
 {
     H263DecContext *const h = &ctx->h;
     int width, height, vo_ver_id, aspect_ratio_info;
+    int time_increment_resolution, time_increment_bits;
 
     /* vol header */
     skip_bits(gb, 1);                   /* random access */
@@ -2736,20 +2737,23 @@ static int decode_vol_header(Mpeg4DecContext *ctx, GetBitContext *gb)
 
     check_marker(h->c.avctx, gb, "before time_increment_resolution");
 
-    h->c.avctx->framerate.num = get_bits(gb, 16);
-    if (!h->c.avctx->framerate.num) {
+    time_increment_resolution = get_bits(gb, 16);
+    h->c.avctx->framerate.num = time_increment_resolution;
+    if (!time_increment_resolution) {
         av_log(h->c.avctx, AV_LOG_ERROR, "framerate==0\n");
         return AVERROR_INVALIDDATA;
     }
 
-    ctx->time_increment_bits = av_log2(h->c.avctx->framerate.num - 1) + 1;
-    if (ctx->time_increment_bits < 1)
-        ctx->time_increment_bits = 1;
+    time_increment_bits = av_log2(time_increment_resolution - 1) + 1;
+    /* The parser and a decoder without an accepted VOL use the public
+     * clock, even if the rest of this header is rejected. */
+    if (!ctx->time_increment_resolution)
+        ctx->time_increment_bits = time_increment_bits;
 
     check_marker(h->c.avctx, gb, "before fixed_vop_rate");
 
     if (get_bits1(gb) != 0)     /* fixed_vop_rate  */
-        h->c.avctx->framerate.den = get_bits(gb, ctx->time_increment_bits);
+        h->c.avctx->framerate.den = get_bits(gb, time_increment_bits);
     else
         h->c.avctx->framerate.den = 1;
 
@@ -3001,6 +3005,12 @@ no_cplx_est:
         }
     }
 
+    /* Only the decoder retains a private clock across VOLs. */
+    if (!parse_only) {
+        ctx->time_increment_resolution = time_increment_resolution;
+        ctx->time_increment_bits = time_increment_bits;
+    }
+
     if (h->c.avctx->debug&FF_DEBUG_PICT_INFO) {
         av_log(h->c.avctx, AV_LOG_DEBUG, "tb %d/%d, tincrbits:%d, qp_prec:%d, ps:%d, low_delay:%d  %s%s%s%s\n",
                h->c.avctx->framerate.den, h->c.avctx->framerate.num,
@@ -3083,6 +3093,8 @@ static int decode_vop_header(Mpeg4DecContext *ctx, GetBitContext *gb,
                              int parse_only)
 {
     H263DecContext *const h = &ctx->h;
+    const int resolution = ctx->time_increment_resolution ?
+                           ctx->time_increment_resolution : h->c.avctx->framerate.num;
     int time_incr, time_increment;
     int64_t pts;
 
@@ -3135,19 +3147,19 @@ static int decode_vop_header(Mpeg4DecContext *ctx, GetBitContext *gb,
     if (h->c.pict_type != AV_PICTURE_TYPE_B) {
         h->c.last_time_base = h->c.time_base;
         h->c.time_base     += time_incr;
-        h->c.time = h->c.time_base * (int64_t)h->c.avctx->framerate.num + time_increment;
+        h->c.time = h->c.time_base * (int64_t)resolution + time_increment;
         if (h->c.workaround_bugs & FF_BUG_UMP4) {
             if (h->c.time < h->c.last_non_b_time) {
                 /* header is not mpeg-4-compatible, broken encoder,
                  * trying to workaround */
                 h->c.time_base++;
-                h->c.time += h->c.avctx->framerate.num;
+                h->c.time += resolution;
             }
         }
         h->c.pp_time         = h->c.time - h->c.last_non_b_time;
         h->c.last_non_b_time = h->c.time;
     } else {
-        h->c.time    = (h->c.last_time_base + time_incr) * (int64_t)h->c.avctx->framerate.num + time_increment;
+        h->c.time    = (h->c.last_time_base + time_incr) * (int64_t)resolution + time_increment;
         h->c.pb_time = h->c.pp_time - (h->c.last_non_b_time - h->c.time);
         if (h->c.pp_time <= h->c.pb_time ||
             h->c.pp_time <= h->c.pp_time - h->c.pb_time ||
@@ -3561,7 +3573,7 @@ int ff_mpeg4_parse_picture_header(Mpeg4DecContext *ctx, GetBitContext *gb,
                 continue;
             }
             vol++;
-            if ((ret = decode_vol_header(ctx, gb)) < 0)
+            if ((ret = decode_vol_header(ctx, gb, parse_only)) < 0)
                 return ret;
         } else if (startcode == USER_DATA_STARTCODE) {
             decode_user_data(ctx, gb);
@@ -3886,6 +3898,7 @@ static int mpeg4_update_thread_context(AVCodecContext *dst,
 
     // copy all the necessary fields explicitly
     s->time_increment_bits       = s1->time_increment_bits;
+    s->time_increment_resolution = s1->time_increment_resolution;
     s->shape                     = s1->shape;
     s->vol_sprite_usage          = s1->vol_sprite_usage;
     s->sprite_brightness_change  = s1->sprite_brightness_change;

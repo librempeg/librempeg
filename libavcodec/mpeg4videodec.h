@@ -40,6 +40,7 @@ typedef struct Mpeg4DecContext {
 
     /// number of bits to represent the fractional part of time
     int time_increment_bits;
+    int time_increment_resolution; ///< Accepted VOL clock in Hz, zero in the parser
     int shape;
     int vol_sprite_usage;
     int sprite_brightness_change;
@@ -108,6 +109,16 @@ typedef struct Mpeg4DecContext {
     int dpcm_direction;
     int dct_precision;
 } Mpeg4DecContext;
+
+static inline int ff_mpeg4_vop_time_increment_resolution(const AVCodecContext *avctx)
+{
+    if (avctx->codec_id == AV_CODEC_ID_MPEG4) {
+        const Mpeg4DecContext *ctx = avctx->priv_data;
+        if (ctx->time_increment_resolution)
+            return ctx->time_increment_resolution;
+    }
+    return avctx->framerate.num;
+}
 
 int ff_mpeg4_parse_picture_header(Mpeg4DecContext *ctx, GetBitContext *gb,
                                   int header, int parse_only);

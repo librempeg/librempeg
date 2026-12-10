@@ -64,7 +64,7 @@ static int vdpau_mpeg4_start_frame(AVCodecContext *avctx,
     info->trb[0]                            = s->pb_time;
     info->trd[1]                            = s->pp_field_time >> 1;
     info->trb[1]                            = s->pb_field_time >> 1;
-    info->vop_time_increment_resolution     = s->avctx->framerate.num;
+    info->vop_time_increment_resolution     = ff_mpeg4_vop_time_increment_resolution(avctx);
     info->vop_fcode_forward                 = ctx->f_code;
     info->vop_fcode_backward                = ctx->b_code;
     info->resync_marker_disable             = !ctx->resync_marker;
