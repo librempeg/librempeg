@@ -34,8 +34,9 @@ static int nvdec_mpeg4_start_frame(AVCodecContext *avctx,
                                    const AVBufferRef *buffer_ref,
                                    const uint8_t *buffer, uint32_t size)
 {
-    Mpeg4DecContext *m = avctx->priv_data;
-    MPVContext *const s = &m->h.c;
+    const Mpeg4DecContext *const m = ff_mpeg4_dec_ctx(avctx);
+    H263DecContext *const h = avctx->priv_data;
+    MPVContext *const s = &h->c;
 
     NVDECContext      *ctx = avctx->internal->hwaccel_priv_data;
     CUVIDPICPARAMS     *pp = &ctx->pic_params;
@@ -69,25 +70,25 @@ static int nvdec_mpeg4_start_frame(AVCodecContext *avctx,
 
             .video_object_layer_width     = s->width,
             .video_object_layer_height    = s->height,
-            .vop_time_increment_bitcount  = m->time_increment_bits,
+            .vop_time_increment_bitcount  = m ? m->time_increment_bits : 0,
             .top_field_first              = s->top_field_first,
-            .resync_marker_disable        = !m->resync_marker,
-            .quant_type                   = m->mpeg_quant,
+            .resync_marker_disable        = !m || !m->resync_marker,
+            .quant_type                   = m ? m->mpeg_quant : 0,
             .quarter_sample               = s->quarter_sample,
-            .short_video_header           = avctx->codec->id == AV_CODEC_ID_H263,
-            .divx_flags                   = m->h.divx_packed ? 5 : 0,
+            .short_video_header           = !m,
+            .divx_flags                   = h->divx_packed ? 5 : 0,
 
             .vop_coding_type              = s->pict_type - AV_PICTURE_TYPE_I,
             .vop_coded                    = 1,
             .vop_rounding_type            = s->no_rounding,
             .alternate_vertical_scan_flag = s->alternate_scan,
             .interlaced                   = !s->progressive_sequence,
-            .vop_fcode_forward            = m->f_code,
-            .vop_fcode_backward           = m->b_code,
+            .vop_fcode_forward            = m ? m->f_code : 1,
+            .vop_fcode_backward           = m ? m->b_code : 1,
             .trd                          = { s->pp_time, s->pp_field_time >> 1 },
             .trb                          = { s->pb_time, s->pb_field_time >> 1 },
 
-            .gmc_enabled                  = s->pict_type == AV_PICTURE_TYPE_S &&
+            .gmc_enabled                  = m && s->pict_type == AV_PICTURE_TYPE_S &&
                                             m->vol_sprite_usage == GMC_SPRITE,
         }
     };

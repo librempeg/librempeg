@@ -30,7 +30,7 @@
 #include "vaapi_decode.h"
 
 /** Reconstruct bitstream intra_dc_vlc_thr */
-static int mpeg4_get_intra_dc_vlc_thr(Mpeg4DecContext *s)
+static int mpeg4_get_intra_dc_vlc_thr(const Mpeg4DecContext *s)
 {
     switch (s->intra_dc_threshold) {
     case 99: return 0;
@@ -50,8 +50,9 @@ static int vaapi_mpeg4_start_frame(AVCodecContext *avctx,
                                    av_unused const uint8_t *buffer,
                                    av_unused uint32_t size)
 {
-    Mpeg4DecContext *ctx = avctx->priv_data;
-    MPVContext *const s = &ctx->h.c;
+    const Mpeg4DecContext *const ctx = ff_mpeg4_dec_ctx(avctx);
+    H263DecContext *const h = avctx->priv_data;
+    MPVContext *const s = &h->c;
     VAAPIDecodePicture *pic = s->cur_pic.ptr->hwaccel_picture_private;
     VAPictureParameterBufferMPEG4 pic_param;
     int i, err;
@@ -64,32 +65,21 @@ static int vaapi_mpeg4_start_frame(AVCodecContext *avctx,
         .forward_reference_picture        = VA_INVALID_ID,
         .backward_reference_picture       = VA_INVALID_ID,
         .vol_fields.bits = {
-            .short_video_header           = avctx->codec->id == AV_CODEC_ID_H263,
             .chroma_format                = CHROMA_420,
             .interlaced                   = !s->progressive_sequence,
             .obmc_disable                 = 1,
-            .sprite_enable                = ctx->vol_sprite_usage,
-            .sprite_warping_accuracy      = ctx->sprite_warping_accuracy,
-            .quant_type                   = ctx->mpeg_quant,
             .quarter_sample               = s->quarter_sample,
-            .data_partitioned             = ctx->h.data_partitioning,
-            .reversible_vlc               = ctx->rvlc,
-            .resync_marker_disable        = !ctx->resync_marker,
+            .data_partitioned             = h->data_partitioning,
         },
-        .no_of_sprite_warping_points      = ctx->num_sprite_warping_points,
-        .quant_precision                  = ctx->quant_precision,
         .vop_fields.bits = {
             .vop_coding_type              = s->pict_type - AV_PICTURE_TYPE_I,
             .backward_reference_vop_coding_type =
                 s->pict_type == AV_PICTURE_TYPE_B ? s->next_pic.ptr->f->pict_type - AV_PICTURE_TYPE_I : 0,
             .vop_rounding_type            = s->no_rounding,
-            .intra_dc_vlc_thr             = mpeg4_get_intra_dc_vlc_thr(ctx),
             .top_field_first              = s->top_field_first,
             .alternate_vertical_scan_flag = s->alternate_scan,
         },
-        .vop_fcode_forward                = ctx->f_code,
-        .vop_fcode_backward               = ctx->b_code,
-        .vop_time_increment_resolution    = ff_mpeg4_vop_time_increment_resolution(avctx),
+        .vop_time_increment_resolution    = ff_mpeg4_time_increment_resolution(avctx, ctx),
         .num_macroblocks_in_gob           = s->mb_width * H263_GOB_HEIGHT(s->height),
         .num_gobs_in_vop                  =
             (s->mb_width * s->mb_height) / (s->mb_width * H263_GOB_HEIGHT(s->height)),
@@ -97,9 +87,28 @@ static int vaapi_mpeg4_start_frame(AVCodecContext *avctx,
         .TRD                              = s->pp_time,
     };
 
-    for (i = 0; i < ctx->num_sprite_warping_points && i < 3; i++) {
-        pic_param.sprite_trajectory_du[i]              = ctx->sprite_traj[i][0];
-        pic_param.sprite_trajectory_dv[i]              = ctx->sprite_traj[i][1];
+    if (ctx) {
+        pic_param.vol_fields.bits.sprite_enable           = ctx->vol_sprite_usage;
+        pic_param.vol_fields.bits.sprite_warping_accuracy = ctx->sprite_warping_accuracy;
+        pic_param.vol_fields.bits.quant_type              = ctx->mpeg_quant;
+        pic_param.vol_fields.bits.reversible_vlc          = ctx->rvlc;
+        pic_param.vol_fields.bits.resync_marker_disable   = !ctx->resync_marker;
+        pic_param.no_of_sprite_warping_points             = ctx->num_sprite_warping_points;
+        pic_param.quant_precision                         = ctx->quant_precision;
+        pic_param.vop_fields.bits.intra_dc_vlc_thr        = mpeg4_get_intra_dc_vlc_thr(ctx);
+        pic_param.vop_fcode_forward                       = ctx->f_code;
+        pic_param.vop_fcode_backward                      = ctx->b_code;
+
+        for (i = 0; i < ctx->num_sprite_warping_points && i < 3; i++) {
+            pic_param.sprite_trajectory_du[i]              = ctx->sprite_traj[i][0];
+            pic_param.sprite_trajectory_dv[i]              = ctx->sprite_traj[i][1];
+        }
+    } else {
+        pic_param.vol_fields.bits.short_video_header    = 1;
+        pic_param.vol_fields.bits.resync_marker_disable = 1;
+        pic_param.quant_precision                       = 5;
+        pic_param.vop_fcode_forward                     = 1;
+        pic_param.vop_fcode_backward                    = 1;
     }
 
     if (s->pict_type == AV_PICTURE_TYPE_B)

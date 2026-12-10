@@ -3093,8 +3093,7 @@ static int decode_vop_header(Mpeg4DecContext *ctx, GetBitContext *gb,
                              int parse_only)
 {
     H263DecContext *const h = &ctx->h;
-    const int resolution = ctx->time_increment_resolution ?
-                           ctx->time_increment_resolution : h->c.avctx->framerate.num;
+    const int resolution = ff_mpeg4_time_increment_resolution(h->c.avctx, ctx);
     int time_incr, time_increment;
     int64_t pts;
 

@@ -110,14 +110,18 @@ typedef struct Mpeg4DecContext {
     int dct_precision;
 } Mpeg4DecContext;
 
-static inline int ff_mpeg4_vop_time_increment_resolution(const AVCodecContext *avctx)
+/* The shared hardware callbacks also receive H.263 and H.263+ contexts,
+ * which contain only the H263DecContext prefix. */
+static inline const Mpeg4DecContext *ff_mpeg4_dec_ctx(const AVCodecContext *avctx)
 {
-    if (avctx->codec_id == AV_CODEC_ID_MPEG4) {
-        const Mpeg4DecContext *ctx = avctx->priv_data;
-        if (ctx->time_increment_resolution)
-            return ctx->time_increment_resolution;
-    }
-    return avctx->framerate.num;
+    return avctx->codec_id == AV_CODEC_ID_MPEG4 ? avctx->priv_data : NULL;
+}
+
+static inline int ff_mpeg4_time_increment_resolution(const AVCodecContext *avctx,
+                                                     const Mpeg4DecContext *ctx)
+{
+    return ctx && ctx->time_increment_resolution ? ctx->time_increment_resolution
+                                                 : avctx->framerate.num;
 }
 
 int ff_mpeg4_parse_picture_header(Mpeg4DecContext *ctx, GetBitContext *gb,
