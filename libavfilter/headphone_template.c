@@ -375,7 +375,7 @@ static int fn(convert_coeffs)(AVFilterContext *ctx, AVFilterLink *inlink)
             const int N = ctx->inputs[1]->ch_layout.nb_channels;
             const int M = planar ? 1 : N;
 
-            for (int k = 0; k < N / 2; k++) {
+            for (int k = 0; k < FFMIN(N / 2, FF_ARRAY_ELEMS(s->mapping)); k++) {
                 int idx = av_channel_layout_index_from_channel(&inlink->ch_layout,
                                                               s->mapping[k]);
                 if (idx < 0)
