@@ -127,7 +127,30 @@ typedef struct FFFormatContext {
      * Set if program ids are strictly monotonic.
      */
     int program_ids_monotonic;
- } FFFormatContext;
+
+    /**
+     * Shared libcurl event loop, created on demand on the first use. Freed on
+     * context free. This allows to share libcurl state across URLContexts,
+     * scoped to this context.
+     */
+    struct CurlLoop *curl_loop;
+
+    /**
+     * Set while a seek with AVSEEK_FLAG_PREROLL runs, for a demuxer to land
+     * on a keyframe from which the pictures are whole at the target. The
+     * flag itself is not passed to the demuxer.
+     */
+    int seek_has_preroll_flag;
+    /**
+     * The requested timestamp of that seek, before the pre-roll moves it
+     * back, and its lower bound, INT64_MIN when it has none, in the time
+     * base of the seek. The first whole picture decoded from the keyframe
+     * must come between them.
+     */
+    int64_t seek_ts;
+    int64_t seek_min_ts;
+    AVRational seek_time_base;
+} FFFormatContext;
 
 static av_always_inline FFFormatContext *ffformatcontext(AVFormatContext *s)
 {

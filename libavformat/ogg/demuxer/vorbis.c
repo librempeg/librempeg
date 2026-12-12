@@ -594,6 +594,7 @@ const struct ogg_codec ff_vorbis_codec = {
     .packet    = vorbis_packet,
     .cleanup   = vorbis_cleanup,
     .nb_header = 3,
+    .priming_packets = 1,
 };
 
 static int sk_parse_header(AVFormatContext *s, AVStream *st,
