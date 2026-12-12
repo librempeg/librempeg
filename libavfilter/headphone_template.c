@@ -306,8 +306,8 @@ static int fn(convert_coeffs)(AVFilterContext *ctx, AVFilterLink *inlink)
         s->temp_src[0] = av_calloc(s->air_len, sizeof(ftype));
         s->temp_src[1] = av_calloc(s->air_len, sizeof(ftype));
 
-        s->data_ir[0] = av_calloc(nb_hrir_channels * s->air_len, sizeof(ftype));
-        s->data_ir[1] = av_calloc(nb_hrir_channels * s->air_len, sizeof(ftype));
+        s->data_ir[0] = av_calloc(s->air_len, nb_hrir_channels * sizeof(ftype));
+        s->data_ir[1] = av_calloc(s->air_len, nb_hrir_channels * sizeof(ftype));
         if (!s->data_ir[0] || !s->data_ir[1] || !s->temp_src[0] || !s->temp_src[1]) {
             ret = AVERROR(ENOMEM);
             goto fail;
