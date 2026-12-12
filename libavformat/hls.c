@@ -85,6 +85,7 @@ struct segment {
     char *key;
     enum KeyType key_type;
     uint8_t iv[16];
+    uint64_t discontinuity_seq;
     /* associated Media Initialization Section, treated as a segment */
     struct segment *init_section;
 };
@@ -117,6 +118,14 @@ struct playlist {
     int index;
     AVFormatContext *ctx;
     AVPacket *pkt;
+    int64_t last_cue_pts; /* reference for the cues read without media */
+    AVPacket **prev_cues;
+    int n_prev_cues;
+    int prev_cue_pos;
+    int cues_unanchored; /* cues kept before the media position was known */
+    uint64_t cues_discontinuity_seq; /* of the segment the kept cues are from */
+    AVPacket **cur_cues;
+    int n_cur_cues;
     int has_noheader_flag;
 
     /* main demuxer streams associated with this playlist
@@ -186,8 +195,7 @@ struct playlist {
 
     /* Media Initialization Sections (EXT-X-MAP) associated with this
      * playlist, if any. */
-    int n_init_sections;
-    struct segment **init_sections;
+    struct AVTreeNode *init_sections;
     int is_subtitle; /* Indicates if it's a subtitle playlist */
 
     /* Some HLS streams repeat the current timed-ID3 metadata at every segment
@@ -214,7 +222,7 @@ struct rendition {
 };
 
 struct variant {
-    int bandwidth;
+    uint64_t bandwidth;
 
     /* every variant contains at least the main Media Playlist in index 0 */
     int n_playlists;
@@ -303,16 +311,34 @@ static void free_segment_list(struct playlist *pls)
     pls->n_segments = 0;
 }
 
-static void free_init_section_list(struct playlist *pls)
+static void free_init_section(struct segment *sec)
 {
-    int i;
-    for (i = 0; i < pls->n_init_sections; i++) {
-        av_freep(&pls->init_sections[i]->key);
-        av_freep(&pls->init_sections[i]->url);
-        av_freep(&pls->init_sections[i]);
-    }
-    av_freep(&pls->init_sections);
-    pls->n_init_sections = 0;
+    av_free(sec->key);
+    av_free(sec->url);
+    av_free(sec);
+}
+
+static int free_init_section_entry(void *opaque, void *elem)
+{
+    free_init_section(elem);
+    return 0;
+}
+
+static void free_cue_list(AVPacket ***cues, int *n_cues)
+{
+    for (int i = 0; i < *n_cues; i++)
+        av_packet_free(&(*cues)[i]);
+    av_freep(cues);
+    *n_cues = 0;
+}
+
+static void free_subtitle_cues(struct playlist *pls)
+{
+    free_cue_list(&pls->prev_cues, &pls->n_prev_cues);
+    free_cue_list(&pls->cur_cues, &pls->n_cur_cues);
+    pls->prev_cue_pos = 0;
+    pls->cues_unanchored = 0;
+    pls->last_cue_pts = AV_NOPTS_VALUE;
 }
 
 static void free_playlist_list(HLSContext *c)
@@ -321,7 +347,9 @@ static void free_playlist_list(HLSContext *c)
     for (i = 0; i < c->n_playlists; i++) {
         struct playlist *pls = c->playlists[i];
         free_segment_list(pls);
-        free_init_section_list(pls);
+        av_tree_enumerate(pls->init_sections, NULL, NULL, free_init_section_entry);
+        av_tree_destroy(pls->init_sections);
+        free_subtitle_cues(pls);
         av_freep(&pls->main_streams);
         av_freep(&pls->renditions);
         av_freep(&pls->id3_buf);
@@ -417,6 +445,7 @@ static struct playlist *new_playlist(HLSContext *c, const char *url,
 
     av_strlcpy(pls->url, abs_url, sizeof(pls->url));
     pls->ts_offset = AV_NOPTS_VALUE;
+    pls->last_cue_pts = AV_NOPTS_VALUE;
     pls->seek_timestamp = AV_NOPTS_VALUE;
     pls->first_read_seq_no = -1;
 
@@ -438,7 +467,7 @@ fail:
 }
 
 struct variant_info {
-    char bandwidth[20];
+    char bandwidth[21];
     /* variant group ids: */
     char audio[MAX_FIELD_LEN];
     char video[MAX_FIELD_LEN];
@@ -460,7 +489,8 @@ static struct variant *new_variant(HLSContext *c, struct variant_info *info,
         return NULL;
 
     if (info) {
-        var->bandwidth = atoi(info->bandwidth);
+        if (av_isdigit(info->bandwidth[0]))
+            var->bandwidth = strtoull(info->bandwidth, NULL, 10);
         strcpy(var->audio_group, info->audio);
         strcpy(var->video_group, info->video);
         strcpy(var->subtitles_group, info->subtitles);
@@ -517,8 +547,29 @@ struct init_section_info {
     char byterange[32];
 };
 
-static struct segment *new_init_section(struct playlist *pls,
-                                        struct init_section_info *info,
+static int cmp_init_section(const void *a, const void *b)
+{
+    const struct segment *sa = a, *sb = b;
+    int cmp = strcmp(sa->url, sb->url);
+
+    if (cmp)
+        return cmp;
+    if (sa->url_offset != sb->url_offset)
+        return FFDIFFSIGN(sa->url_offset, sb->url_offset);
+    if (sa->size != sb->size)
+        return FFDIFFSIGN(sa->size, sb->size);
+    if (sa->key_type != sb->key_type)
+        return FFDIFFSIGN(sa->key_type, sb->key_type);
+    if (sa->key_type == KEY_NONE)
+        return 0;
+    cmp = strcmp(sa->key, sb->key);
+    /* SAMPLE-AES sections are read in the clear, so only AES-128 uses the IV. */
+    if (cmp || sa->key_type != KEY_AES_128)
+        return cmp;
+    return memcmp(sa->iv, sb->iv, sizeof(sa->iv));
+}
+
+static struct segment *new_init_section(struct init_section_info *info,
                                         const char *url_base)
 {
     struct segment *sec;
@@ -561,8 +612,6 @@ static struct segment *new_init_section(struct playlist *pls,
         sec->size = -1;
     }
 
-    dynarray_add(&pls->init_sections, &pls->n_init_sections, sec);
-
     return sec;
 }
 
@@ -576,6 +625,20 @@ static void handle_init_section_args(void *context, const char *key,
     } else if (!strncmp(key, "BYTERANGE=", key_len)) {
         *dest     =        info->byterange;
         *dest_len = sizeof(info->byterange);
+    }
+}
+
+struct start_info {
+    char time_offset[MAX_URL_SIZE];
+};
+
+static void handle_start_args(void *context, const char *key,
+                              int key_len, char **dest, int *dest_len)
+{
+    struct start_info *info = context;
+    if (!strncmp(key, "TIME-OFFSET=", key_len)) {
+        *dest     =        info->time_offset;
+        *dest_len = sizeof(info->time_offset);
     }
 }
 
@@ -806,7 +869,8 @@ static int is_native_http(AVIOContext *pb)
 }
 
 static int open_url_keepalive(AVFormatContext *s, AVIOContext **pb,
-                              const char *url, AVDictionary **options)
+                              const char *url, AVDictionary **options,
+                              int *can_reopen)
 {
 #if !CONFIG_HTTP_PROTOCOL
     return AVERROR_PROTOCOL_NOT_FOUND;
@@ -815,7 +879,7 @@ static int open_url_keepalive(AVFormatContext *s, AVIOContext **pb,
     URLContext *uc = ffio_geturlcontext(*pb);
     av_assert0(uc);
     (*pb)->eof_reached = 0;
-    ret = ff_http_do_new_request2(uc, url, options);
+    ret = ff_http_do_new_request2(uc, url, options, can_reopen);
     if (ret < 0) {
         ff_format_io_close(s, pb);
     }
@@ -875,8 +939,9 @@ static int open_url(AVFormatContext *s, AVIOContext **pb, const char *url,
     av_dict_copy(&tmp, opts2, 0);
 
     if (av_strstart(url, "http", NULL) && is_http && c->http_persistent && is_native_http(*pb)) {
-        ret = open_url_keepalive(c->ctx, pb, url, &tmp);
-        if (ret == AVERROR_EXIT) {
+        int can_reopen = 1;
+        ret = open_url_keepalive(c->ctx, pb, url, &tmp, &can_reopen);
+        if (ret == AVERROR_EXIT || (ret < 0 && !can_reopen)) {
             av_dict_free(&tmp);
             return ret;
         } else if (ret < 0) {
@@ -963,6 +1028,7 @@ static int parse_playlist(HLSContext *c, const char *url,
 {
     int ret = 0, is_segment = 0, is_variant = 0;
     int64_t duration = 0;
+    uint64_t discontinuity_seq = 0;
     enum KeyType key_type = KEY_NONE;
     uint8_t iv[16] = "";
     int has_iv = 0;
@@ -986,9 +1052,10 @@ static int parse_playlist(HLSContext *c, const char *url,
     int finished = 0;
 
     if (is_http && !in && c->http_persistent && c->playlist_pb) {
+        int can_reopen = 1;
         in = c->playlist_pb;
-        ret = open_url_keepalive(c->ctx, &c->playlist_pb, url, NULL);
-        if (ret == AVERROR_EXIT) {
+        ret = open_url_keepalive(c->ctx, &c->playlist_pb, url, NULL, &can_reopen);
+        if (ret == AVERROR_EXIT || (ret < 0 && !can_reopen)) {
             return ret;
         } else if (ret < 0) {
             if (ret != AVERROR_EOF)
@@ -1107,43 +1174,59 @@ static int parse_playlist(HLSContext *c, const char *url,
                 pls->type = PLS_TYPE_VOD;
         } else if (av_strstart(line, "#EXT-X-MAP:", &ptr)) {
             struct init_section_info info = {{0}};
+            struct segment *sec;
             ret = ensure_playlist(c, &pls, url);
             if (ret < 0)
                 goto fail;
             ff_parse_key_value(ptr, handle_init_section_args, &info);
-            cur_init_section = new_init_section(pls, &info, url);
-            if (!cur_init_section) {
+            sec = new_init_section(&info, url);
+            if (!sec) {
                 ret = AVERROR(ENOMEM);
                 goto fail;
             }
-            cur_init_section->key_type = key_type;
+            sec->key_type = key_type;
             if (has_iv) {
-                memcpy(cur_init_section->iv, iv, sizeof(iv));
+                memcpy(sec->iv, iv, sizeof(iv));
             } else {
                 int64_t seq = pls->start_seq_no + pls->n_segments;
-                memset(cur_init_section->iv, 0, sizeof(cur_init_section->iv));
-                AV_WB64(cur_init_section->iv + 8, seq);
+                memset(sec->iv, 0, sizeof(sec->iv));
+                AV_WB64(sec->iv + 8, seq);
             }
 
             if (key_type != KEY_NONE) {
                 ff_make_absolute_url(tmp_str, sizeof(tmp_str), url, key);
                 if (!tmp_str[0]) {
+                    free_init_section(sec);
                     ret = AVERROR_INVALIDDATA;
                     goto fail;
                 }
-                cur_init_section->key = av_strdup(tmp_str);
-                if (!cur_init_section->key) {
+                sec->key = av_strdup(tmp_str);
+                if (!sec->key) {
+                    free_init_section(sec);
                     ret = AVERROR(ENOMEM);
                     goto fail;
                 }
+            }
+
+            cur_init_section = av_tree_find(pls->init_sections, sec, cmp_init_section, NULL);
+            if (cur_init_section) {
+                free_init_section(sec);
             } else {
-                cur_init_section->key = NULL;
+                struct AVTreeNode *node = av_tree_node_alloc();
+                if (!node) {
+                    free_init_section(sec);
+                    ret = AVERROR(ENOMEM);
+                    goto fail;
+                }
+                av_tree_insert(&pls->init_sections, sec, cmp_init_section, &node);
+                cur_init_section = sec;
             }
 
         } else if (av_strstart(line, "#EXT-X-START:", &ptr)) {
-            const char *time_offset_value = NULL;
-            if (av_strstart(ptr, "TIME-OFFSET=", &time_offset_value)) {
-                double offset = strtod(time_offset_value, NULL) * AV_TIME_BASE;
+            struct start_info info = {0};
+            ff_parse_key_value(ptr, handle_start_args, &info);
+            if (info.time_offset[0]) {
+                double offset = strtod(info.time_offset, NULL) * AV_TIME_BASE;
                 if (offset >= -0x1p63 && offset < 0x1p63) {
                     start_time_offset = offset;
                     time_offset_flag  = 1;
@@ -1158,6 +1241,10 @@ static int parse_playlist(HLSContext *c, const char *url,
             }
         } else if (av_strstart(line, "#EXT-X-ENDLIST", &ptr)) {
             finished = 1;
+        } else if (av_strstart(line, "#EXT-X-DISCONTINUITY-SEQUENCE:", &ptr)) {
+            discontinuity_seq = strtoull(ptr, NULL, 10);
+        } else if (!strcmp(line, "#EXT-X-DISCONTINUITY")) {
+            discontinuity_seq++;
         } else if (av_strstart(line, "#EXTINF:", &ptr)) {
             double d = atof(ptr) * AV_TIME_BASE;
             if (d < 0 || d > INT64_MAX || isnan(d)) {
@@ -1252,6 +1339,7 @@ static int parse_playlist(HLSContext *c, const char *url,
                 }
                 seg->duration = duration;
                 seg->key_type = key_type;
+                seg->discontinuity_seq = discontinuity_seq;
                 dynarray_add(&pls->segments, &pls->n_segments, seg);
                 is_segment = 0;
 
@@ -1828,8 +1916,6 @@ static int reload_playlist(struct playlist *v, HLSContext *c)
     int ret = 0;
     int reload_count = 0;
 
-    v->needed = playlist_needed(v);
-
     if (!v->needed)
         return AVERROR_EOF;
 
@@ -2014,7 +2100,8 @@ restart:
 
         return ret;
     }
-    if (ret == 0 && segment_continues(seg, next_segment(v), v->input_end)) {
+    if (ret == 0 && segment_continues(seg, next_segment(v), v->input_end) &&
+        playlist_needed(v)) {
         /* The next segment follows within the requested range and is read
          * on from the same input. */
         v->cur_seq_no++;
@@ -2120,9 +2207,117 @@ static int init_subtitle_context(struct playlist *pls)
     return ret;
 }
 
+static int cue_repeated(struct playlist *v, const AVPacket *pkt)
+{
+    /* both segments are in pts order, so the candidates start where the
+     * previous lookup stopped */
+    while (v->prev_cue_pos < v->n_prev_cues &&
+           v->prev_cues[v->prev_cue_pos]->pts < pkt->pts)
+        v->prev_cue_pos++;
+
+    for (int i = v->prev_cue_pos; i < v->n_prev_cues; i++) {
+        const AVPacket *prev = v->prev_cues[i];
+        const uint8_t *settings, *prev_settings;
+        size_t size, prev_size;
+
+        if (prev->pts != pkt->pts)
+            break;
+        if (prev->duration != pkt->duration || prev->size != pkt->size ||
+            memcmp(prev->data, pkt->data, pkt->size))
+            continue;
+        settings = av_packet_get_side_data(pkt, AV_PKT_DATA_WEBVTT_SETTINGS, &size);
+        prev_settings = av_packet_get_side_data(prev, AV_PKT_DATA_WEBVTT_SETTINGS,
+                                                &prev_size);
+        if (size == prev_size && (!size || !memcmp(settings, prev_settings, size)))
+            return 1;
+    }
+    return 0;
+}
+
+static int remember_cue(struct playlist *v, const AVPacket *pkt)
+{
+    AVPacket *cue = av_packet_clone(pkt);
+
+    if (!cue)
+        return AVERROR(ENOMEM);
+    if (av_dynarray_add_nofree(&v->cur_cues, &v->n_cur_cues, cue) < 0) {
+        av_packet_free(&cue);
+        return AVERROR(ENOMEM);
+    }
+    return 0;
+}
+
+static AVRational get_timebase(struct playlist *pls);
+
+/* The position of the media, the reference for the cue times: the last
+ * returned packet, or a packet buffered from a media playlist before
+ * anything was returned. AV_NOPTS_VALUE without media. */
+static int64_t media_position(HLSContext *c)
+{
+    if (c->cur_timestamp != AV_NOPTS_VALUE)
+        return c->cur_timestamp;
+    for (int i = 0; i < c->n_playlists; i++) {
+        struct playlist *pls = c->playlists[i];
+
+        if (!pls->is_subtitle && pls->needed && pls->pkt->data &&
+            pls->pkt->dts != AV_NOPTS_VALUE)
+            return av_rescale_q(pls->pkt->dts, get_timebase(pls), AV_TIME_BASE_Q);
+    }
+    return AV_NOPTS_VALUE;
+}
+
+/* The MPEG-TS time of a cue is on the 33 bit PES clock, this is the period
+ * of that clock nearest to ref, both in MPEG_TIME_BASE_Q. */
+static int64_t nearest_period(int64_t pts, int64_t ref)
+{
+    const int64_t period = 1LL << 33, half = 1LL << 32;
+    int64_t d = pts - ref;
+
+    return pts - (d >= 0 ? d + half : d - half) / period * period;
+}
+
+static void unwrap_pkt(AVPacket *pkt, AVRational tb, int64_t ref)
+{
+    int64_t pts;
+
+    if (pkt->pts == AV_NOPTS_VALUE)
+        return;
+    pts = nearest_period(av_rescale_q(pkt->pts, tb, MPEG_TIME_BASE_Q), ref);
+    pkt->pts = pkt->dts = av_rescale_q(pts, MPEG_TIME_BASE_Q, tb);
+}
+
+/* Put a cue on the period nearest to the media position, where the
+ * timestamps of the other renditions continue after a wrap. Without media
+ * a cue follows the previous cue of its playlist, and the cues kept from
+ * that time move to the media position once it is known. */
+static void unwrap_cue_pts(HLSContext *c, struct playlist *v, AVPacket *pkt)
+{
+    AVRational tb = v->ctx->streams[pkt->stream_index]->time_base;
+    int64_t ref = media_position(c);
+
+    if (ref != AV_NOPTS_VALUE) {
+        ref = av_rescale_q(ref, AV_TIME_BASE_Q, MPEG_TIME_BASE_Q);
+        if (v->cues_unanchored) {
+            for (int i = 0; i < v->n_prev_cues; i++)
+                unwrap_pkt(v->prev_cues[i], tb, ref);
+            for (int i = 0; i < v->n_cur_cues; i++)
+                unwrap_pkt(v->cur_cues[i], tb, ref);
+            v->prev_cue_pos    = 0;
+            v->cues_unanchored = 0;
+        }
+        unwrap_pkt(pkt, tb, ref);
+    } else {
+        v->cues_unanchored = 1;
+        if (v->last_cue_pts != AV_NOPTS_VALUE)
+            unwrap_pkt(pkt, tb, av_rescale_q(v->last_cue_pts, tb, MPEG_TIME_BASE_Q));
+    }
+    v->last_cue_pts = pkt->pts;
+}
+
 static int read_subtitle_packet(struct playlist *v, AVPacket *pkt)
 {
     HLSContext *c = v->parent->priv_data;
+    struct segment *seg;
     int ret;
 
 restart:
@@ -2134,20 +2329,42 @@ restart:
         ff_format_io_close(v->parent, &v->input);
 
     if (!v->input && !v->ctx) {
+        /* nothing is repeated across a discontinuity */
+        seg = current_segment(v);
+        if (seg && seg->discontinuity_seq != v->cues_discontinuity_seq) {
+            free_subtitle_cues(v);
+            v->cues_discontinuity_seq = seg->discontinuity_seq;
+        }
         ret = init_subtitle_context(v);
         if (ret < 0)
             return ret;
     }
 
-    ret = av_read_frame(v->ctx, v->pkt);
-    if (!ret) {
-        return ret;
+    while (!(ret = av_read_frame(v->ctx, v->pkt))) {
+        int repeated;
+
+        unwrap_cue_pts(c, v, v->pkt);
+        repeated = cue_repeated(v, v->pkt);
+
+        ret = remember_cue(v, v->pkt);
+        if (ret < 0) {
+            av_packet_unref(v->pkt);
+            return ret;
+        }
+        if (!repeated)
+            return 0;
+        av_packet_unref(v->pkt);
     }
     ff_format_io_close(v->parent, &v->input);
     v->cur_seq_no++;
     c->cur_seq_no = v->cur_seq_no;
 
     avformat_close_input(&v->ctx);
+
+    free_cue_list(&v->prev_cues, &v->n_prev_cues);
+    FFSWAP(AVPacket **, v->prev_cues, v->cur_cues);
+    FFSWAP(int, v->n_prev_cues, v->n_cur_cues);
+    v->prev_cue_pos = 0;
 
     goto restart;
 }
@@ -2353,11 +2570,20 @@ static int64_t select_cur_seq_no(HLSContext *c, struct playlist *pls)
     return pls->start_seq_no;
 }
 
+static void set_variant_bitrate(AVDictionary **metadata, uint64_t bandwidth)
+{
+    char value[21];
+
+    snprintf(value, sizeof(value), "%"PRIu64, bandwidth);
+    av_dict_set(metadata, "variant_bitrate", value, 0);
+}
+
 static void add_stream_to_programs(AVFormatContext *s, struct playlist *pls, AVStream *stream)
 {
     HLSContext *c = s->priv_data;
     int i, j;
-    int bandwidth = -1;
+    const struct variant *first = NULL;
+    int same_bandwidth = 1;
 
     for (i = 0; i < c->n_variants; i++) {
         struct variant *v = c->variants[i];
@@ -2368,15 +2594,15 @@ static void add_stream_to_programs(AVFormatContext *s, struct playlist *pls, AVS
 
             av_program_add_stream_index(s, i, stream->index);
 
-            if (bandwidth == -1)
-                bandwidth = v->bandwidth;
-            else if (bandwidth != v->bandwidth)
-                bandwidth = -2; /* stream in multiple variants with different bandwidths */
+            if (!first)
+                first = v;
+            else if (first->bandwidth != v->bandwidth)
+                same_bandwidth = 0;
         }
     }
 
-    if (bandwidth >= 0)
-        av_dict_set_int(&stream->metadata, "variant_bitrate", bandwidth, 0);
+    if (first && same_bandwidth)
+        set_variant_bitrate(&stream->metadata, first->bandwidth);
 }
 
 static int set_stream_info_from_input_stream(AVStream *st, struct playlist *pls, AVStream *ist)
@@ -2588,7 +2814,7 @@ static int hls_read_header(AVFormatContext *s)
         program = av_new_program(s, i);
         if (!program)
             return AVERROR(ENOMEM);
-        av_dict_set_int(&program->metadata, "variant_bitrate", v->bandwidth, 0);
+        set_variant_bitrate(&program->metadata, v->bandwidth);
     }
 
     /* Select the starting segments */
@@ -2602,7 +2828,7 @@ static int hls_read_header(AVFormatContext *s)
         highest_cur_seq_no = FFMAX(highest_cur_seq_no, pls->cur_seq_no);
     }
 
-    av_dict_set(&c->seg_format_opts, "prefer_hls_mpegts_pts", "1", 0);
+    av_dict_set(&c->seg_format_opts, "timestamp_map", "1", 0);
 
     /* Open the demuxer for each playlist */
     for (i = 0; i < c->n_playlists; i++) {
@@ -2814,10 +3040,40 @@ static int hls_read_header(AVFormatContext *s)
     return 0;
 }
 
-static int recheck_discard_flags(AVFormatContext *s, int first)
+static void reset_reading(struct playlist *pls)
+{
+    AVIOContext *const pb = &pls->pb.pub;
+
+    ff_format_io_close(pls->parent, &pls->input);
+    pls->input_read_done = 0;
+    pls->first_read_seq_no = -1;
+    ff_format_io_close(pls->parent, &pls->input_next);
+    pls->input_next_requested = 0;
+    av_packet_unref(pls->pkt);
+    pb->eof_reached = 0;
+    /* Clear any buffered data */
+    pb->buf_end = pb->buf_ptr = pb->buffer;
+    /* Reset the pos, to let the mpegts/mov demuxer know we've seeked. */
+    pb->pos = 0;
+    /* Flush the packet queue of the subdemuxer. */
+    if (pls->ctx) {
+        ff_read_frame_flush(pls->ctx);
+        for (int i = 0; i < (int)pls->ctx->nb_streams; i++)
+            ffstream(pls->ctx->streams[i])->pts_wrap_reference = AV_NOPTS_VALUE;
+    }
+    if (pls->is_subtitle) {
+        avformat_close_input(&pls->ctx);
+        free_subtitle_cues(pls);
+    }
+
+    /* Reset the init segment so it's re-fetched and served appropriately */
+    pls->cur_init_section = NULL;
+}
+
+static void recheck_discard_flags(AVFormatContext *s)
 {
     HLSContext *c = s->priv_data;
-    int i, changed = 0;
+    int i;
     int cur_needed;
 
     /* Check if any new streams are needed */
@@ -2831,10 +3087,10 @@ static int recheck_discard_flags(AVFormatContext *s, int first)
         }
         if (cur_needed && !pls->needed) {
             pls->needed = 1;
-            changed = 1;
             pls->cur_seq_no = select_cur_seq_no(c, pls);
-            pls->first_read_seq_no = -1;
-            pls->pb.pub.eof_reached = 0;
+            reset_reading(pls);
+            for (int j = 0; j < pls->n_main_streams; j++)
+                ff_read_frame_flush_stream(s, pls->main_streams[j]);
             if (c->cur_timestamp != AV_NOPTS_VALUE) {
                 /* catch up */
                 pls->seek_timestamp = av_sat_add64(c->cur_timestamp,
@@ -2843,19 +3099,12 @@ static int recheck_discard_flags(AVFormatContext *s, int first)
                 pls->seek_stream_index = -1;
             }
             av_log(s, AV_LOG_INFO, "Now receiving playlist %d, segment %"PRId64"\n", i, pls->cur_seq_no);
-        } else if (first && !cur_needed && pls->needed) {
-            ff_format_io_close(pls->parent, &pls->input);
-            pls->input_read_done = 0;
-            ff_format_io_close(pls->parent, &pls->input_next);
-            pls->input_next_requested = 0;
-            if (pls->is_subtitle)
-                avformat_close_input(&pls->ctx);
+        } else if (!cur_needed && pls->needed) {
+            reset_reading(pls);
             pls->needed = 0;
-            changed = 1;
             av_log(s, AV_LOG_INFO, "No longer receiving playlist %d\n", i);
         }
     }
-    return changed;
 }
 
 static void fill_timing_for_id3_timestamped_stream(struct playlist *pls)
@@ -2926,16 +3175,24 @@ static int metadata_has_changed(const AVDictionary *current,
 static int hls_read_packet(AVFormatContext *s, AVPacket *pkt)
 {
     HLSContext *c = s->priv_data;
-    int ret, i, minplaylist = -1;
+    int ret, i, minplaylist = -1, deferred = 0, unanchored = 0;
 
-    recheck_discard_flags(s, c->first_packet);
+    recheck_discard_flags(s);
     c->first_packet = 0;
 
+retry:
     for (i = 0; i < c->n_playlists; i++) {
         struct playlist *pls = c->playlists[i];
         /* Make sure we've got one buffered packet from each open playlist
          * stream */
         if (pls->needed && !pls->pkt->data) {
+            /* a cue is placed relative to the media, so the media playlists
+             * buffer their packets first */
+            if (pls->is_subtitle && !unanchored &&
+                media_position(c) == AV_NOPTS_VALUE) {
+                deferred = 1;
+                continue;
+            }
             while (1) {
                 int64_t ts_diff;
                 AVRational tb;
@@ -3038,10 +3295,25 @@ static int hls_read_packet(AVFormatContext *s, AVPacket *pkt)
                         pls->seek_timestamp = AV_NOPTS_VALUE;
                         break;
                     }
+                    /* a cue still shown at the target is delivered, the cues
+                     * after it may still have ended before the target */
+                    if (pls->is_subtitle && pls->pkt->duration > 0 &&
+                        av_rescale_q_rnd(pls->pkt->dts + pls->pkt->duration, tb,
+                                         AV_TIME_BASE_Q, AV_ROUND_DOWN) >
+                        pls->seek_timestamp)
+                        break;
                 }
                 av_packet_unref(pls->pkt);
             }
         }
+    }
+
+    for (i = 0; i < c->n_playlists; i++) {
+        struct playlist *pls = c->playlists[i];
+
+        /* a cue buffered without media is placed once the media is */
+        if (pls->is_subtitle && pls->pkt->data)
+            unwrap_cue_pts(c, pls, pls->pkt);
         /* Check if this stream has the packet with the lowest dts */
         if (pls->pkt->data) {
             struct playlist *minpls = minplaylist < 0 ?
@@ -3057,6 +3329,13 @@ static int hls_read_packet(AVFormatContext *s, AVPacket *pkt)
                     minplaylist = i;
             }
         }
+    }
+
+    /* without media the cues are read as they are */
+    if (minplaylist < 0 && deferred) {
+        deferred   = 0;
+        unanchored = 1;
+        goto retry;
     }
 
     /* If we got a packet, return it */
@@ -3119,7 +3398,9 @@ static int hls_read_packet(AVFormatContext *s, AVPacket *pkt)
         av_packet_move_ref(pkt, pls->pkt);
         pkt->stream_index = st->index;
 
-        if (pkt->dts != AV_NOPTS_VALUE)
+        /* a cue read without media does not set the media position */
+        if (pkt->dts != AV_NOPTS_VALUE &&
+            (!pls->is_subtitle || c->first_timestamp != AV_NOPTS_VALUE))
             c->cur_timestamp = av_rescale_q(pkt->dts,
                                             ist->time_base,
                                             AV_TIME_BASE_Q);
@@ -3231,31 +3512,9 @@ static int hls_read_seek(AVFormatContext *s, int stream_index,
         ffstream(s->streams[i])->pts_wrap_reference = AV_NOPTS_VALUE;
 
     for (i = 0; i < c->n_playlists; i++) {
-        /* Reset reading */
         struct playlist *pls = c->playlists[i];
-        AVIOContext *const pb = &pls->pb.pub;
-        ff_format_io_close(pls->parent, &pls->input);
-        pls->input_read_done = 0;
-        pls->first_read_seq_no = -1;
-        ff_format_io_close(pls->parent, &pls->input_next);
-        pls->input_next_requested = 0;
-        av_packet_unref(pls->pkt);
-        pb->eof_reached = 0;
-        /* Clear any buffered data */
-        pb->buf_end = pb->buf_ptr = pb->buffer;
-        /* Reset the pos, to let the mpegts/mov demuxer know we've seeked. */
-        pb->pos = 0;
-        /* Flush the packet queue of the subdemuxer. */
-        if (pls->ctx) {
-            ff_read_frame_flush(pls->ctx);
-            for (j = 0; j < (int)pls->ctx->nb_streams; j++)
-                ffstream(pls->ctx->streams[j])->pts_wrap_reference = AV_NOPTS_VALUE;
-        }
-        if (pls->is_subtitle)
-            avformat_close_input(&pls->ctx);
 
-        /* Reset the init segment so it's re-fetched and served appropriately */
-        pls->cur_init_section = NULL;
+        reset_reading(pls);
 
         /* The discard in hls_read_packet compares this playlist's packet DTS
          * against seek_timestamp, but seek_timestamp is on c->first_timestamp's
