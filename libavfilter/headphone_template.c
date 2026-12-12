@@ -361,6 +361,8 @@ static int fn(convert_coeffs)(AVFilterContext *ctx, AVFilterLink *inlink)
                 ftype *tx_in_l = s->in_tx[0];
                 ftype *tx_in_r = s->in_tx[1];
 
+                memset(tx_in_l, 0, n_tx * sizeof(*tx_in_l));
+                memset(tx_in_r, 0, n_tx * sizeof(*tx_in_r));
                 for (int j = 0; j < len; j++) {
                     tx_in_l[j] = ptr_l[j * step] * gain_lin;
                     tx_in_r[j] = ptr_r[j * step] * gain_lin;
