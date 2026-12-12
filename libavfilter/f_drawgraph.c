@@ -185,7 +185,7 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
     AVFrame *out = s->out;
     AVFrame *clone = NULL;
     int64_t in_pts, out_pts, in_duration;
-    int i;
+    int i, new_column = 1;
 
     if (s->slide == 4 && s->nb_values >= s->values_size[0] / sizeof(float)) {
         for (int i = 0; i < s->nb_keys; i++) {
@@ -244,7 +244,7 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
         fg = av_expr_eval(s->fg_expr[FFMIN(i, s->nb_fg_str-1)], values, NULL);
         bg = AV_RN32(s->bg);
 
-        if (i == 0 && (s->x >= outlink->w || s->slide == 3)) {
+        if (new_column && (s->x >= outlink->w || s->slide == 3)) {
             if (s->slide == 0 || s->slide == 1)
                 s->x = 0;
 
@@ -315,6 +315,7 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
             s->prev_y[i] = y;
             break;
         }
+        new_column = 0;
     }
 
     s->nb_values++;
