@@ -45,7 +45,7 @@ static int vdpau_mpeg4_start_frame(AVCodecContext *avctx,
     /* fill VdpPictureInfoMPEG4Part2 struct */
     info->forward_reference  = VDP_INVALID_HANDLE;
     info->backward_reference = VDP_INVALID_HANDLE;
-    info->vop_coding_type    = 0;
+    info->vop_coding_type    = s->pict_type == AV_PICTURE_TYPE_P;
 
     switch (s->pict_type) {
     case AV_PICTURE_TYPE_B:
