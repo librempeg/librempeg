@@ -570,7 +570,7 @@ static av_cold int init(AVFilterContext *ctx)
 {
     AudioFIRContext *s = ctx->priv;
 
-    s->prev_selir = FFMIN(s->nb_irs - 1, s->selir);
+    s->prev_selir = s->selir = FFMIN(s->nb_irs - 1, s->selir);
     s->irs = av_calloc(s->nb_irs, sizeof(*s->irs));
     if (!s->irs)
         return AVERROR(ENOMEM);
