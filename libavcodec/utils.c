@@ -25,6 +25,7 @@
  * utils.
  */
 
+#include "codec_id.h"
 #include "config.h"
 #include "libavutil/avassert.h"
 #include "libavutil/channel_layout.h"
@@ -848,6 +849,11 @@ static int get_audio_frame_duration(enum AVCodecID id, int sr, int ch, int ba,
                     break;
                 case AV_CODEC_ID_ADPCM_IMA_CITRIX:
                     tmp = blocks * (1 + ((ba / ch) - 4) * 4);
+                    break;
+                case AV_CODEC_ID_ADPCM_PSXC_SQUARE_PS2FMV:
+                    if ((ba / ch) % 9)
+                        return 0;
+                    tmp = ((frame_bytes - (ch * (4 * 2))) / (ba / ch)) * ((ba / ch) / 9 * 8);
                     break;
                 }
                 if (tmp) {

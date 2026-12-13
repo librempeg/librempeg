@@ -526,6 +526,9 @@ static av_cold int adpcm_decode_init(AVCodecContext * avctx)
         if (avctx->ch_layout.nb_channels <= 0)
             return AVERROR_INVALIDDATA;
         break;
+    case AV_CODEC_ID_ADPCM_PSXC_SQUARE_PS2FMV:
+        min_channels = 2;
+        break;
     case AV_CODEC_ID_ADPCM_IMA_WAV_MONO:
     case AV_CODEC_ID_ADPCM_IMA_DAT4:
     case AV_CODEC_ID_ADPCM_NXAP:
@@ -610,6 +613,7 @@ static av_cold int adpcm_decode_init(AVCodecContext * avctx)
     case AV_CODEC_ID_ADPCM_HEVAG:
     case AV_CODEC_ID_ADPCM_PSX:
     case AV_CODEC_ID_ADPCM_PSXC:
+    case AV_CODEC_ID_ADPCM_PSXC_SQUARE_PS2FMV:
     case AV_CODEC_ID_ADPCM_SANYO:
     case AV_CODEC_ID_ADPCM_MTA2:
     case AV_CODEC_ID_ADPCM_MTAF:
@@ -2087,6 +2091,11 @@ static int get_nb_samples(AVCodecContext *avctx, GetByteContext *gb,
         break;
     case AV_CODEC_ID_ADPCM_PSXC:
         nb_samples = (buf_size / block_align) * ((block_align - 1) / ch) * 2;
+        break;
+    case AV_CODEC_ID_ADPCM_PSXC_SQUARE_PS2FMV:
+        if ((block_align / ch) % 9)
+            return AVERROR_INVALIDDATA;
+        nb_samples = ((buf_size - header_size) / (block_align / ch)) * ((block_align / ch) / 9 * 8);
         break;
     case AV_CODEC_ID_ADPCM_ARGO:
         nb_samples = buf_size / block_align * 32;
@@ -4575,6 +4584,78 @@ static int adpcm_decode_frame(AVCodecContext *avctx, AVFrame *frame,
             }
         }
         ) /* End of CASE */
+    CASE(ADPCM_PSXC_SQUARE_PS2FMV,
+        int hist_pos = 0, data_pos = 0, header_size = (channels * (4 * 2)), blocks = 0;
+
+        hist_pos = bytestream2_tell(&gb);
+        data_pos = hist_pos + header_size;
+        blocks = (avpkt->size - header_size) / avctx->block_align;
+
+        av_log(avctx, AV_LOG_INFO, "block_size = %d\n", avpkt->size);
+        av_log(avctx, AV_LOG_INFO, "estimated_block_size = %d\n", (blocks * avctx->block_align)+header_size);
+        av_log(avctx, AV_LOG_INFO, "sound_units = %d\n", blocks);
+
+        for (int block = 0; block < blocks; block++) {
+            int nb_samples_per_block = ((avctx->block_align / channels) / 9 * 8) * 2;
+            av_log(avctx, AV_LOG_INFO, "(block %d) sound_squares = %d\n", block, nb_samples_per_block);
+            av_log(avctx, AV_LOG_INFO, "(block %d) estimated_samples = %d, nb_samples = %d\n", block, (block + 1) * nb_samples_per_block, nb_samples);
+            for (int channel = 0; channel < channels; channel++) {
+                int filter, shift, byte;
+                float coef1, coef2;
+                int hist1, hist2;
+
+                samples = samples_p[channel] + block * nb_samples_per_block;
+                av_assert0((block + 1) * nb_samples_per_block <= nb_samples);
+
+                if (block == 0) {
+                    bytestream2_seek(&gb, hist_pos, SEEK_SET);
+                    hist1 = sign_extend(bytestream2_get_le32(&gb), 32);
+                    hist2 = sign_extend(bytestream2_get_le32(&gb), 32);
+                    hist_pos += ((channel+1) * (4 * 2));
+                    bytestream2_seek(&gb, data_pos, SEEK_SET);
+                }
+
+                av_log(avctx, AV_LOG_INFO, "packet pos (block %d, channel %d) = %d\n", block, channel, bytestream2_tell(&gb));
+
+                filter = bytestream2_get_byteu(&gb);
+                shift  = 20 - (filter & 0xf);
+                filter = filter >> 4;
+
+                coef1 = psxc_adpcm_table[filter][0];
+                coef2 = psxc_adpcm_table[filter][1];
+
+                if (block > 0) {
+                    hist1 = c->status[channel].sample1;
+                    hist2 = c->status[channel].sample2;
+                }
+
+                for (int n = 0; n < nb_samples_per_block; n++) {
+                    int sample = 0, scale;
+
+                    if (n & 1) {
+                        scale = sign_extend(byte >> 4, 4);
+                    } else {
+                        byte  = bytestream2_get_byteu(&gb);
+                        scale = sign_extend(byte & 0xF, 4);
+                    }
+
+                    scale  = scale * (1 << shift);
+                    sample = scale + (int32_t)((hist1 * coef1 + hist2 * coef2) * 256.f);
+                    sample >>= 8;
+                    *samples++ = av_clip_int16(sample);
+                    hist2 = hist1;
+                    hist1 = sample;
+                }
+
+                if (block == 0)
+                    data_pos = bytestream2_tell(&gb);
+
+                c->status[channel].sample1 = hist1;
+                c->status[channel].sample2 = hist2;
+            }
+            av_log(avctx, AV_LOG_INFO, "packet end (block %d) = %d\n", block, bytestream2_tell(&gb));
+        }
+        ) /* End of CASE */
     CASE(ADPCM_HEVAG,
         for (int block = 0; block < avpkt->size / FFMAX(avctx->block_align, 16 * channels); block++) {
             int nb_samples_per_block = 28 * FFMAX(avctx->block_align, 16 * channels) / (16 * channels);
@@ -5072,6 +5153,7 @@ ADPCM_DECODER(ADPCM_NXAP,        sample_fmts_s16p, adpcm_nxap,        "ADPCM NXA
 ADPCM_DECODER(ADPCM_PROCYON,     sample_fmts_s16p, adpcm_procyon,     "ADPCM Procyon")
 ADPCM_DECODER(ADPCM_PSX,         sample_fmts_s16p, adpcm_psx,         "ADPCM PlayStation")
 ADPCM_DECODER(ADPCM_PSXC,        sample_fmts_s16p, adpcm_psxc,        "ADPCM PlayStation C")
+ADPCM_DECODER(ADPCM_PSXC_SQUARE_PS2FMV, sample_fmts_s16p, adpcm_psxc_square_ps2fmv, "ADPCM PlayStation C (SquareSoft->SquareEnix PS2 FMV")
 ADPCM_DECODER(ADPCM_RHETOREX,    sample_fmts_s16p, adpcm_rhetorex,    "ADPCM Rhetorex")
 ADPCM_DECODER(ADPCM_SANYO,       sample_fmts_s16p, adpcm_sanyo,       "ADPCM Sanyo")
 ADPCM_DECODER(ADPCM_SBPRO_2,     sample_fmts_s16,  adpcm_sbpro_2,     "ADPCM Sound Blaster Pro 2-bit")

@@ -3142,6 +3142,20 @@ static const AVCodecDescriptor codec_descriptors[] = {
         .long_name = NULL_IF_CONFIG_SMALL("ADPCM WV64"),
         .props     = AV_CODEC_PROP_INTRA_ONLY | AV_CODEC_PROP_LOSSY,
     },
+    {
+        .id        = AV_CODEC_ID_ADPCM_PSXC_SQUARE_PS2FMV,
+        .type      = AVMEDIA_TYPE_AUDIO,
+        .name      = "adpcm_psxc_square_ps2fmv",
+        .long_name = NULL_IF_CONFIG_SMALL("ADPCM PlayStation C (SquareSoft->SquareEnix PS2 FMV)"),
+        .props     = AV_CODEC_PROP_INTRA_ONLY | AV_CODEC_PROP_LOSSY,
+    },
+    {
+        .id        = AV_CODEC_ID_ADPCM_IMA_SQUARE_PS2FMV,
+        .type      = AVMEDIA_TYPE_AUDIO,
+        .name      = "adpcm_ima_square_ps2fmv",
+        .long_name = NULL_IF_CONFIG_SMALL("ADPCM IMA (SquareSoft->SquareEnix PS2 FMV)"),
+        .props     = AV_CODEC_PROP_INTRA_ONLY | AV_CODEC_PROP_LOSSY,
+    },
 
     /* AMR */
     {
