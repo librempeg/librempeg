@@ -43,6 +43,7 @@ OBJS = allformats.o         \
 OBJS-$(HAVE_LIBC_MSVCRT)                 += file_open.o
 
 # subsystems
+include $(SRC_PATH)/libavformat/dsf/Makefile
 include $(SRC_PATH)/libavformat/id3v2/Makefile
 include $(SRC_PATH)/libavformat/ogg/Makefile
 include $(SRC_PATH)/libavformat/vorbis/comment/Makefile
@@ -263,7 +264,6 @@ OBJS-$(CONFIG_DKANIM_DEMUXER)            += dkanim.o
 OBJS-$(CONFIG_DNXHD_DEMUXER)             += dnxhddec.o rawdec.o
 OBJS-$(CONFIG_DNXHD_MUXER)               += rawenc.o
 OBJS-$(CONFIG_DSDPG_DEMUXER)             += dsdpg.o
-OBJS-$(CONFIG_DSF_DEMUXER)               += dsfdec.o
 OBJS-$(CONFIG_DSICIN_DEMUXER)            += dsicin.o
 OBJS-$(CONFIG_DSI_DEMUXER)               += dsidec.o
 OBJS-$(CONFIG_DSS_DEMUXER)               += dss.o
