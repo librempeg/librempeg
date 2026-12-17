@@ -145,7 +145,9 @@ static int bink2_decode_frame(AVCodecContext *avctx, AVFrame *frame,
             c->num_slices = 1;
         } else {
             c->num_slices = 2;
-            c->slice_height[0] = (avctx->height / 2 + 16) & 0xFFFFFFE0;
+            /* not the same rounding as 'f': for heights of 64n + 32 the
+             * first slice is 32n rows, not 32n + 32 */
+            c->slice_height[0] = ((avctx->height + 31) / 2) & 0xFFFFFFE0;
         }
     } else {
         int start, end;
