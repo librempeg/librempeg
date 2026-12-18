@@ -1639,7 +1639,7 @@ typedef struct AVCodecContext {
 
     /**
      * profile
-     * - encoding: Set by user.
+     * - encoding: Set by user. Some encoders select a profile when unspecified.
      * - decoding: Set by libavcodec.
      * See the AV_PROFILE_* defines in defs.h.
      */
@@ -1648,8 +1648,8 @@ typedef struct AVCodecContext {
     /**
      * Encoding level descriptor.
      * - encoding: Set by user, corresponds to a specific level defined by the
-     *   codec, usually corresponding to the profile level, if not specified it
-     *   is set to AV_LEVEL_UNKNOWN.
+     *   codec, usually corresponding to the profile level. Some encoders
+     *   select a level when this is set to AV_LEVEL_UNKNOWN.
      * - decoding: Set by libavcodec.
      * See AV_LEVEL_* in defs.h.
      */
