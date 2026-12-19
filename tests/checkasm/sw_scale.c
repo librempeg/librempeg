@@ -396,16 +396,14 @@ static void check_hscale(void)
 
 #define HSCALE_PAIRS 2
     static const int hscale_pairs[HSCALE_PAIRS][2] = {
-        { 8, 14 },
-        { 8, 18 },
+        { 8, 15 },
+        { 8, 19 },
     };
 
 #define LARGEST_INPUT_SIZE 512
     static const int input_sizes[] = {8, 24, 128, 144, 256, 512};
 
     int i, j, fsi, hpi, width, dstWi;
-    SwsContext *sws;
-    SwsInternal *c;
 
     // padded
     LOCAL_ALIGNED_32(uint8_t, src, [FFALIGN(SRC_PIXELS + MAX_FILTER_WIDTH - 1, 4)]);
@@ -424,21 +422,19 @@ static void check_hscale(void)
                  const uint8_t *src, const int16_t *filter,
                  const int32_t *filterPos, int filterSize);
 
-    sws = sws_alloc_context();
-    if (sws_init_context(sws, NULL, NULL) < 0)
-        fail();
-
-    c = sws_internal(sws);
     randomize_buffers(src, SRC_PIXELS + MAX_FILTER_WIDTH - 1);
 
     for (hpi = 0; hpi < HSCALE_PAIRS; hpi++) {
+        const int src_bits = hscale_pairs[hpi][0];
+        const int dst_bits = hscale_pairs[hpi][1];
+        const enum AVPixelFormat src_format = AV_PIX_FMT_YUV420P;
+
         for (fsi = 0; fsi < FILTER_SIZES; fsi++) {
             for (dstWi = 0; dstWi < FF_ARRAY_ELEMS(input_sizes); dstWi++) {
+                const int cpu_flags = av_get_cpu_flags();
+                const int dstW = input_sizes[dstWi];
+                SwsHScaleDSP dsp_c, dsp_a;
                 width = filter_sizes[fsi];
-
-                c->srcBpc = hscale_pairs[hpi][0];
-                c->dstBpc = hscale_pairs[hpi][1];
-                c->hLumFilterSize = c->hChrFilterSize = width;
 
                 for (i = 0; i < SRC_PIXELS; i++) {
                     filterPos[i] = i;
