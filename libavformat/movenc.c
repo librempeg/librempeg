@@ -54,6 +54,7 @@
 #include "libavcodec/put_bits.h"
 #include "libavcodec/vc1_common.h"
 #include "libavcodec/raw.h"
+#include "libavcodec/vorbis_parser.h"
 #include "internal.h"
 #include "libavutil/avstring.h"
 #include "libavutil/channel_layout.h"
@@ -3712,7 +3713,7 @@ static int mov_write_stbl_tag(AVFormatContext *s, AVIOContext *pb, MOVMuxContext
     if ((track->cenc.aes_ctr || track->cenc.aes_cbc) && track->entry) {
         ff_mov_cenc_write_stbl_atoms(&track->cenc, pb, mov->moov_file_offset, 1);
         if (!(mov->flags & FF_MOV_FLAG_HYBRID_FRAGMENTED)){
-           track->cenc.total_info_needed = 0;
+            track->cenc.total_info_needed = 0;
         }
     }
     if (track->par->codec_id == AV_CODEC_ID_OPUS || track->par->codec_id == AV_CODEC_ID_AAC) {
@@ -5873,13 +5874,17 @@ static int mov_write_initial_moov_tag(AVIOContext *pb, MOVMuxContext *mov,
     ret = avio_open_dyn_buf(&buf);
     if (ret < 0)
         return ret;
+    mov->moov_file_offset = avio_tell(pb);
     ret = mov_write_moov_tag(buf, mov, s);
+    mov->moov_file_offset = 0;
     if (ret >= 0) {
         size = mov_get_dyn_buf(buf, &data);
         if (size < 0)
             ret = size;
-        else
+        else {
             avio_write(pb, data, size);
+            ret = pb->error;
+        }
     }
     ffio_free_dyn_buf(&buf);
     return ret;
@@ -6141,8 +6146,8 @@ static int mov_write_trun_tag(AVIOContext *pb, MOVMuxContext *mov,
     avio_wb32(pb, end - first); /* sample count */
     if (mov->flags & FF_MOV_FLAG_OMIT_TFHD_OFFSET &&
         !(mov->flags & FF_MOV_FLAG_DEFAULT_BASE_MOOF) &&
-        !mov->first_trun)
-        avio_wb32(pb, 0); /* Later tracks follow immediately after the previous one */
+        track->data_offset)
+        avio_wb32(pb, track->cluster[first].pos); /* Relative to the end of the previous traf. */
     else
         avio_wb32(pb, moof_size + 8 + track->data_offset +
                       track->cluster[first].pos); /* data offset */
@@ -6160,7 +6165,6 @@ static int mov_write_trun_tag(AVIOContext *pb, MOVMuxContext *mov,
             avio_wb32(pb, track->cluster[i].cts);
     }
 
-    mov->first_trun = 0;
     return update_size(pb, pos);
 }
 
@@ -6320,7 +6324,8 @@ static int mov_write_traf_tag(AVIOContext *pb, MOVMuxContext *mov,
     if (mov->mode != MODE_ISM)
         mov_write_tfdt_tag(pb, track, mov);
     for (i = 1; i < track->entry; i++) {
-        if (track->cluster[i].pos != track->cluster[i - 1].pos + track->cluster[i - 1].size) {
+        if (track->cluster[i - 1].flags & MOV_END_TRUN ||
+            track->cluster[i].pos != track->cluster[i - 1].pos + track->cluster[i - 1].size) {
             mov_write_trun_tag(pb, mov, track, moof_size, start, i);
             start = i;
         }
@@ -6359,7 +6364,6 @@ static int mov_write_moof_tag_internal(AVIOContext *pb, MOVMuxContext *mov,
 
     avio_wb32(pb, 0); /* size placeholder */
     ffio_wfourcc(pb, "moof");
-    mov->first_trun = 1;
 
     mov_write_mfhd_tag(pb, mov);
     for (i = 0; i < mov->nb_tracks; i++) {
@@ -6562,7 +6566,26 @@ static int mov_write_moof_tag(AVIOContext *pb, MOVMuxContext *mov, int tracks,
         }
     }
 
-    return mov_write_moof_tag_internal(pb, mov, tracks, moof_size, 0);
+    if (!(pb->seekable & AVIO_SEEKABLE_NORMAL) &&
+        (pb->direct || moof_size >= pb->buf_end - pb->buf_ptr)) {
+        uint8_t *data;
+        int size;
+
+        // Backpatch large fragment headers before sending them to a pipe.
+        // The staged header still needs the file offset for tfhd.
+        if ((ret = avio_open_dyn_buf(&avio_buf)) < 0)
+            return ret;
+        mov_write_moof_tag_internal(avio_buf, mov, tracks, moof_size, avio_tell(pb));
+        ret = size = mov_get_dyn_buf(avio_buf, &data);
+        if (ret >= 0)
+            avio_write(pb, data, size);
+        ffio_free_dyn_buf(&avio_buf);
+        if (ret < 0)
+            return ret;
+    } else {
+        mov_write_moof_tag_internal(pb, mov, tracks, moof_size, 0);
+    }
+    return pb->error;
 }
 
 static int mov_write_tfra_tag(AVIOContext *pb, MOVTrack *track)
@@ -6810,7 +6833,8 @@ static int mov_write_ftyp_tag(AVIOContext *pb, AVFormatContext *s)
         }
     }
 
-    if (mov->mode == MODE_MP4)
+    if (mov->mode == MODE_MP4 &&
+        !(mov->flags & FF_MOV_FLAG_FRAGMENT && mov->flags & FF_MOV_FLAG_DEFAULT_BASE_MOOF))
         ffio_wfourcc(pb, "mp41");
 
     if (mov->flags & FF_MOV_FLAG_DASH && mov->flags & FF_MOV_FLAG_GLOBAL_SIDX)
@@ -7213,6 +7237,32 @@ static void mov_shift_leading_pictures(MOVTrack *track)
     track->flags |= MOV_TRACK_CTTS;
 }
 
+static int mov_set_initial_moov_offsets(AVFormatContext *s, int64_t pos)
+{
+    MOVMuxContext *mov = s->priv_data;
+    int size, changed;
+
+    // The scratch moov starts at zero, but stbl saio offsets are absolute.
+    // Recount if replacing stco with co64 changes the moov size.
+    do {
+        mov->moov_file_offset = pos;
+        size = get_moov_size(s);
+        mov->moov_file_offset = 0;
+        if (size < 0)
+            return size;
+
+        changed = 0;
+        for (int i = 0; i < mov->nb_tracks; i++) {
+            MOVTrack *track = &mov->tracks[i];
+            int was_co64 = co64_required(track);
+            track->data_offset = pos + size + 8;
+            changed |= was_co64 != co64_required(track);
+        }
+    } while (changed);
+
+    return 0;
+}
+
 static int mov_flush_fragment_internal(AVFormatContext *s, int force)
 {
     MOVMuxContext *mov = s->priv_data;
@@ -7236,7 +7286,7 @@ static int mov_flush_fragment_internal(AVFormatContext *s, int force)
     // tracks may need to be filled in.
     for (i = 0; i < mov->nb_streams; i++) {
         MOVTrack *track = &mov->tracks[i];
-        if (!track->end_reliable) {
+        if (!track->end_reliable && !track->end_trimmed) {
             const AVPacket *pkt = ff_interleaved_peek(s, i);
             if (pkt) {
                 int64_t offset, dts, pts;
@@ -7286,7 +7336,7 @@ static int mov_flush_fragment_internal(AVFormatContext *s, int force)
     if (!mov->moov_written) {
         int64_t pos = avio_tell(s->pb);
         uint8_t *buf;
-        int buf_size, moov_size;
+        int buf_size;
 
         for (i = 0; i < mov->nb_tracks; i++)
             if (!mov->tracks[i].entry && !is_cover_image(mov->tracks[i].st))
@@ -7302,13 +7352,9 @@ static int mov_flush_fragment_internal(AVFormatContext *s, int force)
                 mov_shift_leading_pictures(&mov->tracks[i]);
 
         /* An empty moov has no initial chunk offsets to calculate. */
-        if (!(mov->flags & FF_MOV_FLAG_EMPTY_MOOV)) {
-            moov_size = get_moov_size(s);
-            if (moov_size < 0)
-                return moov_size;
-            for (i = 0; i < mov->nb_tracks; i++)
-                mov->tracks[i].data_offset = pos + moov_size + 8;
-        }
+        if (!(mov->flags & FF_MOV_FLAG_EMPTY_MOOV) &&
+            (ret = mov_set_initial_moov_offsets(s, pos)) < 0)
+            return ret;
 
         avio_write_marker(s->pb, AV_NOPTS_VALUE, AVIO_DATA_MARKER_HEADER);
         if (mov->flags & FF_MOV_FLAG_DELAY_MOOV &&
@@ -7575,6 +7621,8 @@ int ff_mov_set_fragment_end_hint(AVFormatContext *s, int stream_index,
         return 0;
 
     needs_pts_continuity = !track->frag_discont && mov_frag_needs_pts_continuity(mov);
+    if (track->end_trimmed && candidate_duration > track->track_duration)
+        goto keep_endpoint;
     /* Trailing discard can leave the presentation endpoint before the
      * decode boundary. Now that we have a successor, update the index too:
      * forcing its PTS back to that endpoint would retime it. */
@@ -7684,6 +7732,7 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
     int64_t duration;
     int size = pkt->size, ret = 0, offset = 0, coded_samples = 0;
     int64_t discard = 0;
+    AVRational sample_tb;
     size_t prft_size;
     uint8_t *reformatted_data = NULL;
 
@@ -7799,6 +7848,7 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
         memset(trk->extradata[0] + size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
     }
 
+    int prev_stsd_index = trk->last_stsd_index;
     const AVPacketSideData *sd = av_packet_side_data_get(pkt->side_data, pkt->side_data_elems, AV_PKT_DATA_NEW_EXTRADATA);
     if (pkt->size && sd && sd->size > 0) {
         int i;
@@ -7821,15 +7871,35 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
                 return AVERROR(ENOMEM);
             trk->extradata_size = extradata_size;
 
-            trk->extradata[trk->stsd_count] = av_memdup(sd->data, sd->size);
+            if (sd->size > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE)
+                return AVERROR(EINVAL);
+            trk->extradata[trk->stsd_count] = av_mallocz(sd->size + AV_INPUT_BUFFER_PADDING_SIZE);
             if (!trk->extradata[trk->stsd_count])
                 return AVERROR(ENOMEM);
 
+            memcpy(trk->extradata[trk->stsd_count], sd->data, sd->size);
             trk->extradata_size[trk->stsd_count] = sd->size;
             trk->last_stsd_index = trk->stsd_count;
             trk->stsd_count = new_count;
         } else
             return AVERROR(ENOMEM);
+    }
+
+    /* A contiguous trim ends the audio run without cutting the video GOP. */
+    int64_t next_dts = av_sat_sub64(pkt->dts, trk->start_dts);
+    int trim_gap = trk->end_trimmed && next_dts > trk->track_duration;
+    if (trim_gap)
+        trk->frag_discont = 1;
+    else if (trk->entry && trk->end_trimmed && next_dts == trk->track_duration)
+        trk->cluster[trk->entry - 1].flags |= MOV_END_TRUN;
+    if (trim_gap && trk->entry && !mov_packet_uses_stbl(mov) &&
+        (ret = mov_auto_flush_fragment(s, 1)) < 0)
+        return ret;
+
+    if (par->codec_id == AV_CODEC_ID_VORBIS && (!trk->sample_count || prev_stsd_index != trk->last_stsd_index)) {
+        av_vorbis_parse_free(&trk->vorbis_parse);
+        trk->vorbis_parse = av_vorbis_parse_init(trk->extradata[trk->last_stsd_index],
+                                                 trk->extradata_size[trk->last_stsd_index]);
     }
 
     if (par->codec_id == AV_CODEC_ID_AAC && pkt->size > 2 &&
@@ -7853,9 +7923,9 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
                 return ret;
             avio_write(pb, reformatted_data, size);
         } else {
-            if (trk->cenc.aes_ctr) {
+            if (trk->cenc.aes_ctr || trk->cenc.aes_cbc) {
                 av_assert0(size == pkt->size);
-                size = ff_mov_cenc_avc_parse_nal_units(s, &trk->cenc, pb, pkt, 0);
+                size = ff_mov_cenc_avc_parse_nal_units(&trk->cenc, pb, pkt, 0);
                 if (size < 0) {
                     ret = size;
                     goto err;
@@ -7877,7 +7947,7 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
         } else {
             if (trk->cenc.aes_ctr || trk->cenc.aes_cbc) {
                 av_assert0(size == pkt->size);
-                size = ff_mov_cenc_avc_parse_nal_units(s, &trk->cenc, pb, pkt, filter_ps);
+                size = ff_mov_cenc_avc_parse_nal_units(&trk->cenc, pb, pkt, filter_ps);
                 if (size < 0) {
                     ret = size;
                     goto err;
@@ -7907,9 +7977,9 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
                 return ret;
             avio_write(pb, reformatted_data, size);
         } else {
-            if (trk->cenc.aes_ctr || trk->cenc.aes_cbc) {
+            if (trk->cenc.aes_ctr) {
                 av_assert0(size == pkt->size);
-                size = ff_mov_cenc_avc_parse_nal_units(s, &trk->cenc, pb, pkt, 0);
+                size = ff_mov_cenc_avc_parse_nal_units(&trk->cenc, pb, pkt, 0);
                 if (size < 0) {
                     ret = size;
                     goto err;
@@ -7976,23 +8046,25 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
             if (par->codec_id == AV_CODEC_ID_H264 && extradata_size > 4) {
                 int nal_size_length = (extradata[4] & 0x3) + 1;
                 av_assert0(size == pkt->size);
-                ret = ff_mov_cenc_write_units(s, &trk->cenc, nal_size_length, pb, pkt);
+                ret = ff_mov_cenc_write_units(&trk->cenc, nal_size_length, pb, pkt);
             } else if(par->codec_id == AV_CODEC_ID_HEVC && extradata_size > 21) {
                 int nal_size_length = (extradata[21] & 0x3) + 1;
                 av_assert0(size == pkt->size);
-                ret = ff_mov_cenc_write_units(s, &trk->cenc, nal_size_length, pb, pkt);
+                ret = ff_mov_cenc_write_units(&trk->cenc, nal_size_length, pb, pkt);
             } else if(par->codec_id == AV_CODEC_ID_VVC) {
                 ret = AVERROR_PATCHWELCOME;
             } else if(par->codec_id == AV_CODEC_ID_AV1) {
                 av_assert0(size == pkt->size);
-                ret = ff_mov_cenc_write_units(s, &trk->cenc, 0, pb, pkt);
+                ret = ff_mov_cenc_write_units(&trk->cenc, 0, pb, pkt);
+                if (!ret)
+                    goto end;
                 if (ret > 0) {
                     size = ret;
                     ret = 0;
                 }
             } else if(par->codec_id == AV_CODEC_ID_VP9) {
                 av_assert0(size == pkt->size);
-                ret = ff_mov_cenc_write_units(s, &trk->cenc, 0, pb, pkt);
+                ret = ff_mov_cenc_write_units(&trk->cenc, 0, pb, pkt);
                 if (ret > 0) {
                     size = ret;
                     ret = 0;
@@ -8085,23 +8157,52 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
     }
 
     sd = av_packet_side_data_get(pkt->side_data, pkt->side_data_elems, AV_PKT_DATA_SKIP_SAMPLES);
-    if (sd && sd->size >= 10 && trk->par->frame_size)
+    if (sd && sd->size >= 10)
         discard = AV_RL32(sd->data + 4);
     else
         sd = NULL;
 
+    int trimmed = 0;
+    sample_tb = (AVRational){ 1, par->sample_rate };
     if (coded_samples) {
-        if (!sd && pkt->duration == coded_samples &&
-            !av_cmp_q(trk->st->time_base, (AVRational){ 1, par->sample_rate }))
+        if (!sd && pkt->duration == coded_samples && !av_cmp_q(trk->st->time_base, sample_tb))
             coded_samples = 0; /* full packet, nothing to trim */
         else if (!discard && pkt->duration > 0)
             /* a last packet of whole blocks may be shorter than its blocks */
             discard = FFMAX(coded_samples - av_rescale_q(pkt->duration, trk->st->time_base,
-                                                         (AVRational){ 1, par->sample_rate }), 0);
+                                                         sample_tb), 0);
     } else if (sd && (discard || !pkt->duration)) {
-        coded_samples = av_get_audio_frame_duration2(par, pkt->size);
-        if (coded_samples <= 0)
+        if (trk->iamf) {
+            /* An IAMF sample holds one frame of each substream. */
             coded_samples = par->frame_size;
+        } else if (trk->sample_size && !trk->audio_vbr) {
+            coded_samples = samples_in_chunk;
+        } else {
+            int i = trk->last_stsd_index;
+            AVCodecParameters selected;
+
+            /* Discard is measured in samples of the active description. */
+            if (i) {
+                selected = *par;
+                selected.extradata      = trk->extradata[i];
+                selected.extradata_size = trk->extradata_size[i];
+                if (par->codec_id == AV_CODEC_ID_AAC) {
+                    MPEG4AudioConfig cfg = { 0 };
+
+                    if (avpriv_mpeg4audio_get_config2(&cfg, selected.extradata, selected.extradata_size, 1, s) >= 0 &&
+                        cfg.frame_length > 0 && cfg.sample_rate > 0) {
+                        selected.sample_rate = cfg.ext_sample_rate ? cfg.ext_sample_rate : cfg.sample_rate;
+                        selected.frame_size  = ff_mov_audio_frame_length(&cfg);
+                    }
+                } else
+                    selected.sample_rate = ff_mov_audio_sample_rate(&selected);
+                sample_tb.den = selected.sample_rate;
+            }
+            coded_samples = ff_mov_packet_samples(i ? &selected : par, pkt, &trk->vorbis_parse);
+        }
+    } else if (trk->vorbis_parse) {
+        /* The next packet's overlap depends on this block. */
+        ff_mov_packet_samples(par, pkt, &trk->vorbis_parse);
     }
     if (coded_samples > 0) {
         /* An edit list rounds to the movie clock, which can be coarser than
@@ -8112,19 +8213,23 @@ int ff_mov_write_packet(AVFormatContext *s, AVPacket *pkt)
                                    par->codec_id == AV_CODEC_ID_ADPCM_IMA_WAV) &&
                                   !mov_packet_uses_stbl(mov));
 
-        duration = FFMAX(av_rescale_q(coded_samples, (AVRational){ 1, trk->par->sample_rate },
-                                      trk->st->time_base), pkt->duration);
+        duration = FFMAX(av_rescale_q(coded_samples, sample_tb, trk->st->time_base), pkt->duration);
         if (mov->use_editlist && !adpcm_short_sample)
             pkt->duration = duration;
-        duration -= av_rescale_q(discard, (AVRational){ 1, trk->par->sample_rate },
-                                 trk->st->time_base);
-        if (duration < 0)
-            return AVERROR_INVALIDDATA;
-        if (adpcm_short_sample)
+        /* Decoders ignore a trim longer than the packet. */
+        if (discard && discard <= coded_samples) {
+            duration = av_rescale_q(coded_samples - discard, sample_tb, trk->st->time_base);
+            trimmed = duration > 0;
+        }
+        /* Without an edit list, and in fragments, the shorter sample
+         * carries the trim. */
+        if (adpcm_short_sample ||
+            (trimmed && (!mov->use_editlist || !mov_packet_uses_stbl(mov))))
             pkt->duration = duration;
     } else
         duration = pkt->duration;
 
+    trk->end_trimmed = trimmed && !mov_packet_uses_stbl(mov);
     trk->track_duration = pkt->dts - trk->start_dts + pkt->duration;
     trk->last_sample_is_subtitle_end = 0;
 
@@ -8336,7 +8441,7 @@ static int mov_write_single_packet(AVFormatContext *s, AVPacket *pkt)
             (mov->flags & FF_MOV_FLAG_FRAG_EVERY_FRAME)) {
         if (frag_duration >= mov->min_fragment_duration) {
             int64_t dts_shift = trk->dts_shift;
-            if (trk->entry) {
+            if (trk->entry && !trk->end_trimmed) {
                 // Set the duration of this track to line up with the next
                 // sample in this track. This avoids relying on AVPacket
                 // duration, but only helps for this particular track, not
@@ -8909,6 +9014,7 @@ static void mov_free(AVFormatContext *s)
             av_freep(&track->extradata[j]);
         av_freep(&track->extradata);
         av_freep(&track->extradata_size);
+        av_vorbis_parse_free(&track->vorbis_parse);
 
         for (int i = 0; i < track->nb_tref_tags; i++)
             av_freep(&track->tref_tags[i].id);
@@ -9188,6 +9294,12 @@ static int mov_init(AVFormatContext *s)
         !(mov->flags & FF_MOV_FLAG_NEGATIVE_CTS_OFFSETS))
         s->avoid_negative_ts = AVFMT_AVOID_NEG_TS_MAKE_ZERO;
 
+    /* Fragment-relative auxiliary offsets require an explicit moof
+     * base. Preserve the existing PIFF addressing in ISMV. */
+    if ((use_cenc || use_cbcs) && mov->flags & FF_MOV_FLAG_FRAGMENT &&
+        mov->flags & FF_MOV_FLAG_OMIT_TFHD_OFFSET && mov->mode != MODE_ISM)
+        mov->flags |= FF_MOV_FLAG_DEFAULT_BASE_MOOF;
+
     /* Clear the omit_tfhd_offset flag if default_base_moof is set;
      * if the latter is set that's enough and omit_tfhd_offset doesn't
      * add anything extra on top of that. */
@@ -9368,8 +9480,36 @@ static int mov_init(AVFormatContext *s)
     }
 
     if (mov->encryption_scheme_str != NULL && strcmp(mov->encryption_scheme_str, "none") != 0) {
-        if (strcmp(mov->encryption_scheme_str, "cenc-aes-ctr") == 0) {
+        if (use_cenc) {
+            if (mov->mode == MODE_MOV) {
+                av_log(s, AV_LOG_ERROR, "Common encryption is not supported in QuickTime MOV\n");
+                return AVERROR(EINVAL);
+            }
             mov->encryption_scheme = MOV_ENC_CENC_AES_CTR;
+
+            if (mov->encryption_key_len != AES_CTR_KEY_SIZE) {
+                av_log(s, AV_LOG_ERROR, "Invalid encryption key len %d expected %d\n",
+                       mov->encryption_key_len, AES_CTR_KEY_SIZE);
+                return AVERROR(EINVAL);
+            }
+
+            if (mov->encryption_kid_len != CENC_KID_SIZE) {
+                av_log(s, AV_LOG_ERROR, "Invalid encryption kid len %d expected %d\n",
+                       mov->encryption_kid_len, CENC_KID_SIZE);
+                return AVERROR(EINVAL);
+            }
+        } else if (use_cbcs) {
+            mov->encryption_scheme = MOV_ENC_CENC_AES_CBC;
+
+            if (mov->mode != MODE_MP4) {
+                av_log(s, AV_LOG_ERROR, "CBCS encryption is only compatible with MP4\n");
+                return AVERROR(EINVAL);
+            }
+
+            if (mov->flags & FF_MOV_FLAG_RTP_HINT) {
+                av_log(s, AV_LOG_ERROR, "CBCS encryption is incompatible with RTP hint tracks\n");
+                return AVERROR(EINVAL);
+            }
 
             if (mov->encryption_key_len != AES_CTR_KEY_SIZE) {
                 av_log(s, AV_LOG_ERROR, "Invalid encryption key len %d expected %d\n",
@@ -9678,7 +9818,9 @@ static int mov_init(AVFormatContext *s)
                 return AVERROR(ENOSYS);
             }
             if ((track->par->codec_type != AVMEDIA_TYPE_AUDIO &&
-                 track->par->codec_type != AVMEDIA_TYPE_VIDEO)) {
+                 track->par->codec_type != AVMEDIA_TYPE_VIDEO) ||
+                 (track->par->codec_type == AVMEDIA_TYPE_AUDIO &&
+                    track->par->codec_id >= AV_CODEC_ID_PCM_S16LE && track->par->codec_id <= AV_CODEC_ID_PCM_F64LE)) {
                 av_log(s, AV_LOG_ERROR, "CBCS encryption is unsupported for %s tracks\n",
                        avcodec_get_name(track->par->codec_id));
                 return AVERROR(ENOSYS);
@@ -9689,7 +9831,7 @@ static int mov_init(AVFormatContext *s)
                 (mov->flags & FF_MOV_FLAG_HYBRID_FRAGMENTED || !(mov->flags & FF_MOV_FLAG_FRAGMENT) || !(mov->flags & FF_MOV_FLAG_EMPTY_MOOV)), s);
             if (ret)
                 return ret;
-            ret = ff_mov_cbcs_set_extradata(s, &track->cenc, track->par->codec_type, track->par);
+            ret = ff_mov_cbcs_set_extradata(&track->cenc, track->par->codec_type, track->par);
             if (ret)
                 return ret;
         }

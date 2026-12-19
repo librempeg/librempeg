@@ -1245,27 +1245,6 @@ static int end_trim_padding(AVStream *st, const AVPacket *pkt, int64_t min_durat
     return FFMIN(end_sample - sti->first_discard_sample, duration);
 }
 
-int ff_end_trim_packet(AVStream *st, AVPacket *pkt, int64_t samples)
-{
-    int discard = end_trim_padding(st, pkt, samples);
-    size_t size;
-    uint8_t *side;
-
-    if (!discard || pkt->duration <= 0)
-        return 0;
-
-    side = av_packet_get_side_data(pkt, AV_PKT_DATA_SKIP_SAMPLES, &size);
-    if (side && size >= 10) {
-        discard = FFMAX(discard, AV_RL32(side + 4));
-    } else {
-        side = av_packet_new_side_data(pkt, AV_PKT_DATA_SKIP_SAMPLES, 10);
-        if (!side)
-            return AVERROR(ENOMEM);
-    }
-    AV_WL32(side + 4, discard);
-    return 0;
-}
-
 /*
  * Timestamp lookup can retire a packet start. The packet ends still describe
  * consecutive byte ranges, starting at the oldest retained packet.
@@ -1350,6 +1329,9 @@ static int parse_packet(AVFormatContext *s, AVPacket *pkt,
     int size = pkt->size;
     const int flush = mode != PARSE_PACKET_INPUT;
     int ret = 0, got_output = flush, pkt_side_data_consumed = 0;
+    const uint8_t *trim = NULL;
+    int64_t first, end, samples, pos = 0;
+    int split = 0;
 
     if (!size && !flush && sti->parser->flags & PARSER_FLAG_COMPLETE_FRAMES) {
         // preserve 0-size sync packets
@@ -1374,12 +1356,21 @@ static int parse_packet(AVFormatContext *s, AVPacket *pkt,
         sti->avctx->extradata_size = sd->size;
     }
 
+    if (pkt->side_data_elems && pkt->duration > 0 &&
+        st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
+        size_t n;
+        trim = av_packet_get_side_data(pkt, AV_PKT_DATA_SKIP_SAMPLES, &n);
+        if (n < 10)
+            trim = NULL;
+    }
+
     while (size > 0 || (flush && got_output)) {
         int64_t next_pts = pkt->pts;
         int64_t next_dts = pkt->dts;
         unsigned flags = pkt->flags & (AV_PKT_FLAG_DISCARD | AV_PKT_FLAG_CORRUPT);
         int frame_flags;
         int len = parse_packet_data(sti, out_pkt, pkt, data, size, flags, &frame_flags);
+        const int64_t packet_offset = sti->parser->cur_frame_offset[sti->parser->cur_frame_start_index];
 
         pkt->pts = pkt->dts = AV_NOPTS_VALUE;
         pkt->pos = -1;
@@ -1390,10 +1381,24 @@ static int parse_packet(AVFormatContext *s, AVPacket *pkt,
 
         got_output = !!out_pkt->size;
 
-        if (pkt->side_data && !out_pkt->side_data && !sti->parse_skip_filtered) {
-            /* Move side data to the first output. Later outputs get a copy
-             * with any leading skip removed. */
-            if (!pkt_side_data_consumed) {
+        /* The parser can finish an earlier frame before consuming this
+         * packet. Keep the trim with the packet that supplied it. */
+        if (pkt->side_data && !out_pkt->side_data && !sti->parse_skip_filtered &&
+            (!trim || !got_output || sti->parser->frame_offset >= packet_offset)) {
+            if (trim && got_output && size && sti->parser->frame_offset == packet_offset &&
+                sti->avctx->sample_rate > 0 && sti->parser->duration > 0 && AV_RL32(trim + 4)) {
+                first = AV_RL32(trim);
+                samples = av_rescale_q(pkt->duration, st->time_base,
+                                       (AVRational){ 1, sti->avctx->sample_rate });
+                if (samples > first) {
+                    split = 1;
+                    end   = samples - AV_RL32(trim + 4);
+                }
+            }
+
+            /* Keep the original trim while distributing it across frames.
+             * Otherwise move the side data to the first output. */
+            if (!pkt_side_data_consumed && !split) {
                 pkt_side_data_consumed = 1;
                 out_pkt->side_data       = pkt->side_data;
                 out_pkt->side_data_elems = pkt->side_data_elems;
@@ -1403,6 +1408,8 @@ static int parse_packet(AVFormatContext *s, AVPacket *pkt,
                 int skip_samples = src_sd->type == AV_PKT_DATA_SKIP_SAMPLES &&
                                    src_sd->size >= 10;
 
+                if (skip_samples && split)
+                    continue;
                 if (skip_samples && !AV_RL32(src_sd->data + 4)) {
                     sti->parse_skip_filtered = !got_output;
                     continue;
@@ -1418,6 +1425,29 @@ static int parse_packet(AVFormatContext *s, AVPacket *pkt,
                     dst_data[8] = 0;
                 }
             }
+        }
+
+        /* If the parser buffers the last frame, leave its trim on parse_pkt
+         * until the frame is emitted, possibly while flushing. */
+        if (split) {
+            int64_t start = pos;
+
+            pos = got_output ? pos + sti->parser->duration : samples;
+            /* Later frames may depend on samples outside the edit. */
+            if (pos <= first || start >= end) {
+                out_pkt->flags |= AV_PKT_FLAG_DISCARD;
+            } else if (start < first || pos > end) {
+                uint8_t *skip = av_packet_new_side_data(out_pkt, AV_PKT_DATA_SKIP_SAMPLES, 10);
+                if (!skip) {
+                    ret = AVERROR(ENOMEM);
+                    goto fail;
+                }
+                AV_WL32(skip, FFMAX(first - start, 0));
+                AV_WL32(skip + 4, FFMAX(pos - end, 0));
+                skip[8] = start < first ? trim[8] : 0;
+                skip[9] = pos > end     ? trim[9] : 0;
+            }
+            sti->parse_skip_filtered = !got_output;
         }
 
         if (!out_pkt->size)
@@ -1450,6 +1480,8 @@ static int parse_packet(AVFormatContext *s, AVPacket *pkt,
                                      st->time_base,
                                      AV_ROUND_DOWN);
             }
+            /* A buffered frame can belong to the previous edit. */
+            flags = (flags & ~AV_PKT_FLAG_DISCARD) | (frame_flags & AV_PKT_FLAG_DISCARD);
         } else if (st->codecpar->codec_id == AV_CODEC_ID_GIF) {
             if (st->time_base.num > 0 && st->time_base.den > 0 &&
                 sti->parser->duration) {
@@ -3391,9 +3423,17 @@ int avformat_find_stream_info(AVFormatContext *ic, AVDictionary **options)
         FFStream *const sti = ffstream(st);
 
         if (sti->avctx_inited) {
+            int sample_rate = st->codecpar->sample_rate;
+
             ret = parameters_from_context(ic, st->codecpar, sti->avctx);
             if (ret < 0)
                 goto find_stream_info_err;
+            if (ffifmt(ic->iformat)->rescale_probed_trims && sample_rate > 0 &&
+                st->codecpar->sample_rate > 0) {
+                ret = ffifmt(ic->iformat)->rescale_probed_trims(ic, st, sample_rate);
+                if (ret < 0)
+                    goto find_stream_info_err;
+            }
 
             if (sti->avctx->rc_buffer_size > 0 || sti->avctx->rc_max_rate > 0 ||
                 sti->avctx->rc_min_rate) {

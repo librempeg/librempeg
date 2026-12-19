@@ -113,6 +113,7 @@ typedef struct MOVTrack {
     int         last_stsd_index;
     uint8_t     **extradata;
     int         *extradata_size;
+    struct AVVorbisParseContext *vorbis_parse;
 
     long        sample_count;
     long        sample_size;

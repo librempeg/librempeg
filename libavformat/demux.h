@@ -210,6 +210,14 @@ typedef struct FFInputFormat {
      * @return >= 0 on success, a negative AVERROR code on failure
      */
     int (*read_flush)(struct AVFormatContext *s);
+
+    /**
+     * Finalize trims after probing. The rate may be unchanged, in which
+     * case the demuxer can release any temporary packet data.
+     *
+     * @return >= 0 on success, a negative AVERROR code on failure
+     */
+    int (*rescale_probed_trims)(struct AVFormatContext *s, struct AVStream *st, int from_rate);
 } FFInputFormat;
 
 static inline const FFInputFormat *ffifmt(const AVInputFormat *fmt)
@@ -426,15 +434,18 @@ int ff_find_stream_index(const AVFormatContext *s, int id);
  *
  *   <reserved> <priming> <remainder> <valid samples>
  *
- * The decoded stream holds the three sample counts back to back, the priming
- * and remainder samples being encoder artifacts.
+ * The encoded frames hold the three sample counts back to back, the priming
+ * and remainder samples being encoder artifacts. The counts are returned as
+ * the tag stores them: a caller whose decoder adds a delay of its own, as the
+ * MP3 one does, shifts the valid samples later by that delay, adding it to
+ * the priming and subtracting it from the remainder.
  *
  * The counts are returned small enough to be added and rescaled without
  * overflowing.
  *
  * @param value     tag contents
- * @param priming   number of samples to discard at the start of the stream
- * @param remainder number of samples to discard at the end of the stream
+ * @param priming   samples the encoder added at the start of the stream
+ * @param remainder samples the encoder added at the end of the stream
  * @param samples   number of valid samples between the two
  * @return >= 0 if OK, AVERROR_INVALIDDATA if the tag could not be parsed or
  *         holds counts too large to be sample counts
@@ -443,17 +454,5 @@ int ff_itunes_parse_smpb(const char *value, int64_t *priming,
                          int64_t *remainder, int64_t *samples);
 
 int ff_buffer_packet(AVFormatContext *s, AVPacket *pkt);
-
-/**
- * Apply the end trim of the stream to a packet whose decoded length the
- * demuxer read from its payload, for a codec without a fixed frame size.
- * The packet keeps its container duration, which a trimmed last packet
- * shortens below its decoded length.
- *
- * @param samples decoded length of the packet, in samples at the stream
- *                sample rate
- * @return 0 or AVERROR(ENOMEM)
- */
-int ff_end_trim_packet(AVStream *st, AVPacket *pkt, int64_t samples);
 
 #endif /* AVFORMAT_DEMUX_H */
