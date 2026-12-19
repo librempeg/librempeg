@@ -4292,6 +4292,7 @@ cpu_init_extralibs="pthreads_extralibs"
 cws2fws_extralibs="zlib_extralibs"
 
 # libraries, in any order
+avfilter_deps="avutil"
 avcodec_deps="avfilter"
 avcodec_suggest="libm stdatomic"
 avdevice_deps="avformat avcodec avutil"
