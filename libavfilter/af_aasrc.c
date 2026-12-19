@@ -250,14 +250,14 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
     AASRCContext *s = ctx->priv;
     int nb_out_samples;
     AVFrame *out;
-    int ret;
 
     nb_out_samples = lrint(ceil(in->nb_samples / s->t_inc)) + 1;
 
     out = ff_get_audio_buffer(outlink, nb_out_samples);
     if (!out) {
-        ret = AVERROR(ENOMEM);
-        goto fail;
+        ff_graph_frame_free(ctx, &in);
+        s->in = NULL;
+        return AVERROR(ENOMEM);
     }
 
     s->in = in;
@@ -271,11 +271,9 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
     out->duration = av_rescale_q(out->nb_samples,
                                  (AVRational){1, outlink->sample_rate},
                                  outlink->time_base);
-    ret = ff_filter_frame(outlink, out);
-fail:
     ff_graph_frame_free(ctx, &in);
     s->in = NULL;
-    return ret < 0 ? ret : 0;
+    return ff_filter_frame(outlink, out);
 }
 
 static int activate(AVFilterContext *ctx)
