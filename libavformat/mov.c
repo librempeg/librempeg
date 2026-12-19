@@ -15121,8 +15121,9 @@ const FFInputFormat ff_mov_demuxer = {
     .read_probe     = mov_probe,
     .read_header    = mov_read_header,
     .read_packet    = mov_read_packet,
-    .read_close     = mov_read_close,
     .rescale_probed_trims = mov_rescale_probed_trims,
+    .read_close     = mov_read_close,
+    .read_seek      = mov_read_seek,
 };
 
 static int macbinary_probe(const AVProbeData *p)
@@ -15216,7 +15217,6 @@ static int macbinary_read_header(AVFormatContext *s)
 
     for (int i = 0; i < s->nb_streams; i++) {
         AVStream *st = s->streams[i];
-        FFStream *const sti = ffstream(st);
         MOVStreamContext *sc = st->priv_data;
         uint32_t dvdsub_clut[FF_DVDCLUT_CLUT_LEN] = {0};
         fix_timescale(mov, sc);
