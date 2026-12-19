@@ -85,7 +85,7 @@
 #define SAMPLE_FORMAT s32p
 #elif DEPTH == 32
 #define IDEPTH 0
-#define FRACT(x) ((x)!=(x))
+#define FRACT(x) (0)
 #define RSHIFT(x) (x)
 #define LRINT(x) (x)
 #define need_clipping 0
@@ -102,7 +102,7 @@
 #define SAMPLE_FORMAT fltp
 #else
 #define IDEPTH 0
-#define FRACT(x) ((x)!=(x))
+#define FRACT(x) (0)
 #define RSHIFT(x) (x)
 #define LRINT(x) (x)
 #define need_clipping 0
