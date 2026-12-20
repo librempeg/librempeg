@@ -1480,7 +1480,7 @@ static int bink2g_edge_disabled(const uint8_t *flags, int count, int idx)
 }
 
 static void bink2g_filter_edges(Bink2Context *c, uint8_t *data, int stride,
-                                int comp, int vertical)
+                                int comp, int vertical, int start, int end)
 {
     const uint16_t *info = c->block_info[comp];
     const int info_stride = c->block_info_stride[comp];
@@ -1490,7 +1490,7 @@ static void bink2g_filter_edges(Bink2Context *c, uint8_t *data, int stride,
     const int ncols = (c->avctx->coded_width >> 3) - 1;
     const int nrows = (FFALIGN(c->avctx->height, 16) >> 3) - 1;
 
-    for (int by = !vertical; by < bh; by++) {
+    for (int by = FFMAX(start, !vertical); by < end; by++) {
         for (int bx = vertical; bx < bw; bx++) {
             const int ax = bx - vertical;
             const int ay = by - !vertical;
@@ -1655,44 +1655,64 @@ static void bink2f_dc_smooth_block(uint8_t *dst, int stride, const uint16_t *inf
 
 /* In-loop filter, run on the whole frame after all slices: smoothing of flat
  * intra blocks, then vertical and horizontal 8x8 block edges. The result is
- * both the output and the reference for the next frame. */
-static void bink2_loop_filter(Bink2Context *c, AVFrame *frame, int has_alpha)
+ * both the output and the reference for the next frame.
+ * An edge changes two samples on each side and reads no further, so block
+ * rows are independent within each of the two passes. */
+static int bink2_filter_band(AVCodecContext *avctx, void *arg, int jobnr, int threadnr)
 {
-    const int thr = (c->frame_flags & 0xFF) * 8;
+    Bink2Context * const c = avctx->priv_data;
+    const Bink2FilterJob *job = arg;
+    const int thr   = (c->frame_flags & 0xFF) * 8;
+    const int comp  = jobnr / BINK2_FILTER_BANDS;
+    const int band  = jobnr % BINK2_FILTER_BANDS;
+    const int plane = (comp == 1 || comp == 2) ? 3 - comp : comp;
+    const int shift = (comp == 1 || comp == 2);
+    const int bw    = (avctx->coded_width  >> shift) >> 3;
+    const int bh    = (avctx->coded_height >> shift) >> 3;
+    const int start = bh *  band      / BINK2_FILTER_BANDS;
+    const int end   = bh * (band + 1) / BINK2_FILTER_BANDS;
+    const uint16_t *info  = c->block_info[comp];
+    const int info_stride = c->block_info_stride[comp];
+    uint8_t *data    = job->frame->data[plane];
+    const int stride = job->frame->linesize[plane];
 
-    for (int comp = 0; comp < 3 + has_alpha; comp++) {
-        const int plane = (comp == 1 || comp == 2) ? 3 - comp : comp;
-        const int shift = (comp == 1 || comp == 2);
-        const int bw = (c->avctx->coded_width  >> shift) >> 3;
-        const int bh = (c->avctx->coded_height >> shift) >> 3;
-        const uint16_t *info = c->block_info[comp];
-        const int info_stride = c->block_info_stride[comp];
-        uint8_t *data = frame->data[plane];
-        const int stride = frame->linesize[plane];
+    if (job->horizontal) {
+        bink2g_filter_edges(c, data, stride, comp, 0, start, end);
+        return 0;
+    }
 
-        for (int by = 0; by < bh; by++) {
-            for (int bx = 0; bx < bw; bx++) {
-                const uint16_t *bi = info + by * info_stride + bx;
+    for (int by = start; by < end; by++) {
+        for (int bx = 0; bx < bw; bx++) {
+            const uint16_t *bi = info + by * info_stride + bx;
 
-                if ((*bi & 0xE000) == 0xE000) {
-                    if (c->frame_flags & 0x2000) {
-                        bink2g_dc_smooth_block(data + by * 8 * stride + bx * 8, stride,
-                                               bi, info_stride, bx, by, bw, bh, thr);
-                    } else {
-                        bink2f_dc_smooth_block(data + by * 8 * stride + bx * 8, stride,
-                                               bi, info_stride, bx, by, bw, bh, thr);
-                    }
+            if ((*bi & 0xE000) == 0xE000) {
+                if (c->frame_flags & 0x2000) {
+                    bink2g_dc_smooth_block(data + by * 8 * stride + bx * 8, stride,
+                                           bi, info_stride, bx, by, bw, bh, thr);
+                } else {
+                    bink2f_dc_smooth_block(data + by * 8 * stride + bx * 8, stride,
+                                           bi, info_stride, bx, by, bw, bh, thr);
                 }
             }
         }
+    }
 
-        /* RAD smooths flat alpha blocks but never filters alpha block edges. */
-        if (comp == 3)
-            continue;
-        if (!(c->frame_flags & 0x4000))
-            bink2g_filter_edges(c, data, stride, comp, 1);
-        if (!(c->frame_flags & 0x8000))
-            bink2g_filter_edges(c, data, stride, comp, 0);
+    /* RAD smooths flat alpha blocks but never filters alpha block edges. */
+    if (comp != 3 && !(c->frame_flags & 0x4000))
+        bink2g_filter_edges(c, data, stride, comp, 1, start, end);
+
+    return 0;
+}
+
+static void bink2_loop_filter(Bink2Context *c, AVFrame *frame, int has_alpha)
+{
+    AVCodecContext *avctx = c->avctx;
+    Bink2FilterJob job = { .frame = frame };
+
+    avctx->execute2(avctx, bink2_filter_band, &job, NULL, (3 + has_alpha) * BINK2_FILTER_BANDS);
+    if (!(c->frame_flags & 0x8000)) {
+        job.horizontal = 1;
+        avctx->execute2(avctx, bink2_filter_band, &job, NULL, 3 * BINK2_FILTER_BANDS);
     }
 }
 

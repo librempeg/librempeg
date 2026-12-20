@@ -103,16 +103,57 @@ static void bink2_get_block_flags(GetBitContext *gb, int size, uint8_t *dst)
     }
 }
 
+static int bink2_decode_slice(AVCodecContext *avctx, void *arg, int jobnr, int threadnr)
+{
+    Bink2Context * const c = avctx->priv_data;
+    const Bink2SliceJob *job = arg;
+    /* 'f' has no known sample with threads: its slices run in order in one context */
+    Bink2Context * const s = &c->slice[c->version <= 'f' ? 0 : jobnr];
+    GetBitContext *gb = &s->gb;
+    const int start = jobnr ? c->slice_height[jobnr - 1] : 0;
+    const int end   = c->slice_height[jobnr];
+    uint8_t *dst[4], *src[4];
+    int stride[4], sstride[4];
+    int ret, left;
+
+    for (int i = 0; i < 4; i++) {
+        const int shift = (i == 1 || i == 2);
+
+        src[i]     = c->last->data[i];
+        sstride[i] = c->last->linesize[i];
+        stride[i]  = job->frame->linesize[i];
+        dst[i]     = job->frame->data[i] ? job->frame->data[i] + (start >> shift) * (ptrdiff_t)stride[i] : NULL;
+    }
+
+    s->frame_flags = c->frame_flags;
+    if ((ret = init_get_bits8(gb, job->pkt->data, job->pkt->size)) < 0)
+        return ret;
+    skip_bits_long(gb, job->start[jobnr]);
+
+    if (c->version <= 'f')
+        ret = bink2f_decode_slice(s, dst, stride, src, sstride, job->is_kf, start, end);
+    else
+        ret = bink2g_decode_slice(s, dst, stride, src, sstride, job->is_kf, start, end);
+    if (ret < 0)
+        return ret;
+
+    align_get_bits(gb);
+    left = 8 * ((int)job->end[jobnr] - (get_bits_count(gb) >> 3));
+    if (left < 0)
+        av_log(avctx, AV_LOG_WARNING, "slice %d: overread\n", jobnr);
+    if (left > 24)
+        av_log(avctx, AV_LOG_WARNING, "slice %d: underread %d\n", jobnr, left);
+
+    return 0;
+}
+
 static int bink2_decode_frame(AVCodecContext *avctx, AVFrame *frame,
                               int *got_frame, AVPacket *pkt)
 {
     Bink2Context * const c = avctx->priv_data;
     GetBitContext *gb = &c->gb;
-    uint8_t *dst[4];
-    uint8_t *src[4];
-    int stride[4];
-    int sstride[4];
-    uint32_t off = 0;
+    Bink2SliceJob job = { .frame = frame, .pkt = pkt };
+    int rets[BINK2_MAX_SLICES] = { 0 };
     int is_kf = !!(pkt->flags & AV_PKT_FLAG_KEY);
     int height_a;
     int ret;
@@ -120,16 +161,11 @@ static int bink2_decode_frame(AVCodecContext *avctx, AVFrame *frame,
     if ((ret = ff_get_buffer(avctx, frame, AV_GET_BUFFER_FLAG_REF)) < 0)
         return ret;
 
-    for (int i = 0; i < 4; i++) {
-        src[i]     = c->last->data[i];
-        dst[i]     = frame->data[i];
-        stride[i]  = frame->linesize[i];
-        sstride[i] = c->last->linesize[i];
-    }
-
-    if (!is_kf && (!src[0] || !src[1] || !src[2]))
+    if (!is_kf && (!c->last->data[0] || !c->last->data[1] || !c->last->data[2]))
         return AVERROR_INVALIDDATA;
 
+    if (pkt->size < 4)
+        return AVERROR_INVALIDDATA;
     c->frame_flags = AV_RL32(pkt->data);
     av_log(avctx, AV_LOG_DEBUG, "frame flags %X\n", c->frame_flags);
 
@@ -163,6 +199,9 @@ static int bink2_decode_frame(AVCodecContext *avctx, AVFrame *frame,
     }
     c->slice_height[c->num_slices - 1] = height_a;
 
+    if (pkt->size < 4 * c->num_slices)
+        return AVERROR_INVALIDDATA;
+
     skip_bits_long(gb, 32 + 32 * (c->num_slices - 1));
 
     if (c->frame_flags & 0x10000) {
@@ -180,31 +219,25 @@ static int bink2_decode_frame(AVCodecContext *avctx, AVFrame *frame,
         memset(c->col_cbp, 0, c->col_cbp_size);
     }
 
+    job.is_kf    = is_kf;
+    job.start[0] = get_bits_count(gb);
     for (int i = 0; i < c->num_slices; i++) {
-        if (i == c->num_slices - 1)
-            off = pkt->size;
-        else
-            off = AV_RL32(pkt->data + 4 + i * 4);
-
-        if (c->version <= 'f')
-            ret = bink2f_decode_slice(c, dst, stride, src, sstride, is_kf, i ? c->slice_height[i-1] : 0, c->slice_height[i]);
-        else
-            ret = bink2g_decode_slice(c, dst, stride, src, sstride, is_kf, i ? c->slice_height[i-1] : 0, c->slice_height[i]);
-        if (ret < 0)
-            return ret;
-
-        align_get_bits(gb);
-        if (get_bits_left(gb) < 0)
-            av_log(avctx, AV_LOG_WARNING, "slice %d: overread\n", i);
-        if (8 * (off - (get_bits_count(gb) >> 3)) > 24)
-            av_log(avctx, AV_LOG_WARNING, "slice %d: underread %d\n", i, 8 * (off - (get_bits_count(gb) >> 3)));
-        skip_bits_long(gb, 8 * (off - (get_bits_count(gb) >> 3)));
-
-        dst[0] = frame->data[0] + c->slice_height[i]   * stride[0];
-        dst[1] = frame->data[1] + c->slice_height[i]/2 * stride[1];
-        dst[2] = frame->data[2] + c->slice_height[i]/2 * stride[2];
-        dst[3] = frame->data[3] + c->slice_height[i]   * stride[3];
+        job.end[i] = i == c->num_slices - 1 ? pkt->size : AV_RL32(pkt->data + 4 + i * 4);
+        if (job.end[i] > pkt->size || job.end[i] < (i ? job.end[i - 1] : job.start[0] >> 3))
+            return AVERROR_INVALIDDATA;
+        if (i < c->num_slices - 1)
+            job.start[i + 1] = 8 * job.end[i];
     }
+
+    if (c->version <= 'f') {
+        for (int i = 0; i < c->num_slices && rets[0] >= 0; i++)
+            rets[0] = bink2_decode_slice(avctx, &job, i, 0);
+    } else {
+        avctx->execute2(avctx, bink2_decode_slice, &job, rets, c->num_slices);
+    }
+    for (int i = 0; i < c->num_slices; i++)
+        if (rets[i] < 0)
+            return rets[i];
 
     if (c->version >= 'f')
         bink2_loop_filter(c, frame, c->has_alpha && !(c->frame_flags & 0x80000));
@@ -296,38 +329,6 @@ static av_cold int bink2_decode_init(AVCodecContext *avctx)
 
     ff_blockdsp_init(&c->dsp);
 
-    c->current_q = av_malloc_array((avctx->width + 31) / 32, sizeof(*c->current_q));
-    if (!c->current_q)
-        return AVERROR(ENOMEM);
-
-    c->prev_q = av_malloc_array((avctx->width + 31) / 32, sizeof(*c->prev_q));
-    if (!c->prev_q)
-        return AVERROR(ENOMEM);
-
-    c->current_dc = av_malloc_array((avctx->width + 31) / 32, sizeof(*c->current_dc));
-    if (!c->current_dc)
-        return AVERROR(ENOMEM);
-
-    c->prev_dc = av_malloc_array((avctx->width + 31) / 32, sizeof(*c->prev_dc));
-    if (!c->prev_dc)
-        return AVERROR(ENOMEM);
-
-    c->current_idc = av_malloc_array((avctx->width + 31) / 32, sizeof(*c->current_idc));
-    if (!c->current_idc)
-        return AVERROR(ENOMEM);
-
-    c->prev_idc = av_malloc_array((avctx->width + 31) / 32, sizeof(*c->prev_idc));
-    if (!c->prev_q)
-        return AVERROR(ENOMEM);
-
-    c->current_mv = av_malloc_array((avctx->width + 31) / 32, sizeof(*c->current_mv));
-    if (!c->current_mv)
-        return AVERROR(ENOMEM);
-
-    c->prev_mv = av_malloc_array((avctx->width + 31) / 32, sizeof(*c->prev_mv));
-    if (!c->prev_mv)
-        return AVERROR(ENOMEM);
-
     c->col_cbp_size = (((avctx->width + 31) >> 3) + 7) >> 3;
     c->col_cbp = av_calloc(c->col_cbp_size, sizeof(*c->col_cbp));
     if (!c->col_cbp)
@@ -353,6 +354,28 @@ static av_cold int bink2_decode_init(AVCodecContext *avctx)
     if (!c->quad_mv)
         return AVERROR(ENOMEM);
 
+    c->slice = av_calloc(BINK2_MAX_SLICES, sizeof(*c->slice));
+    if (!c->slice)
+        return AVERROR(ENOMEM);
+    for (int i = 0; i < BINK2_MAX_SLICES; i++) {
+        Bink2Context *s = &c->slice[i];
+        const int mb_w = (avctx->width + 31) / 32;
+
+        *s = *c;
+        s->slice       = NULL;
+        s->current_q   = av_calloc(mb_w, sizeof(*s->current_q));
+        s->prev_q      = av_calloc(mb_w, sizeof(*s->prev_q));
+        s->current_dc  = av_calloc(mb_w, sizeof(*s->current_dc));
+        s->prev_dc     = av_calloc(mb_w, sizeof(*s->prev_dc));
+        s->current_idc = av_calloc(mb_w, sizeof(*s->current_idc));
+        s->prev_idc    = av_calloc(mb_w, sizeof(*s->prev_idc));
+        s->current_mv  = av_calloc(mb_w, sizeof(*s->current_mv));
+        s->prev_mv     = av_calloc(mb_w, sizeof(*s->prev_mv));
+        if (!s->current_q || !s->prev_q || !s->current_dc || !s->prev_dc ||
+            !s->current_idc || !s->prev_idc || !s->current_mv || !s->prev_mv)
+            return AVERROR(ENOMEM);
+    }
+
     ff_thread_once(&init_static_once, bink2_init_vlcs);
 
     return 0;
@@ -370,14 +393,19 @@ static av_cold int bink2_decode_end(AVCodecContext *avctx)
     Bink2Context * const c = avctx->priv_data;
 
     av_frame_free(&c->last);
-    av_freep(&c->current_q);
-    av_freep(&c->prev_q);
-    av_freep(&c->current_dc);
-    av_freep(&c->prev_dc);
-    av_freep(&c->current_idc);
-    av_freep(&c->prev_idc);
-    av_freep(&c->current_mv);
-    av_freep(&c->prev_mv);
+    for (int i = 0; c->slice && i < BINK2_MAX_SLICES; i++) {
+        Bink2Context *s = &c->slice[i];
+
+        av_freep(&s->current_q);
+        av_freep(&s->prev_q);
+        av_freep(&s->current_dc);
+        av_freep(&s->prev_dc);
+        av_freep(&s->current_idc);
+        av_freep(&s->prev_idc);
+        av_freep(&s->current_mv);
+        av_freep(&s->prev_mv);
+    }
+    av_freep(&c->slice);
     av_freep(&c->col_cbp);
     av_freep(&c->row_cbp);
     for (int i = 0; i < 4; i++)
@@ -397,6 +425,6 @@ const FFCodec ff_bink2_decoder = {
     .close          = bink2_decode_end,
     FF_CODEC_DECODE_CB(bink2_decode_frame),
     .flush          = bink2_flush,
-    .p.capabilities = AV_CODEC_CAP_DR1,
+    .p.capabilities = AV_CODEC_CAP_DR1 | AV_CODEC_CAP_SLICE_THREADS,
     .caps_internal  = FF_CODEC_CAP_INIT_CLEANUP,
 };

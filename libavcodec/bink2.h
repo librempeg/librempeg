@@ -54,6 +54,8 @@ static const uint8_t bink2_next_skips[] = {
 };
 
 #define NUM_AC_SKIPS 14
+#define BINK2_MAX_SLICES 8
+#define BINK2_FILTER_BANDS 8
 #define BINK_FLAG_ALPHA 0x00100000
 #define LHFILTER(src)    ((((((src)[0]+(src)[1])*19)>> 1)-((src)[-1]+(src)[2  ])*2+(((src)[-2  ]+(src)[3  ])>>1)+8)>>4)
 #define LVFILTER(src, i) ((((((src)[0]+(src)[i])*19)>> 1)-((src)[-i]+(src)[2*i])*2+(((src)[-2*i]+(src)[3*i])>>1)+8)>>4)
@@ -127,7 +129,25 @@ typedef struct Bink2Context {
     int             mb_y;
     unsigned        flags;
     unsigned        frame_flags;
+
+    /* A slice decodes with its own copy of this context: bit reader, blocks
+     * and prediction rows. The maps above are shared, each slice writing its
+     * own rows of them. */
+    struct Bink2Context *slice;
 } Bink2Context;
+
+typedef struct Bink2SliceJob {
+    AVFrame  *frame;
+    uint32_t start[BINK2_MAX_SLICES];     ///< bit position in the packet
+    uint32_t end[BINK2_MAX_SLICES];       ///< byte position in the packet
+    const AVPacket *pkt;
+    int      is_kf;
+} Bink2SliceJob;
+
+typedef struct Bink2FilterJob {
+    AVFrame *frame;
+    int     horizontal;                   ///< horizontal edges, else smoothing and vertical edges
+} Bink2FilterJob;
 
 /**
  * Bink2 video block types
