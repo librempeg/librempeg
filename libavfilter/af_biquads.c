@@ -550,14 +550,15 @@ static int config_filter(AVFilterLink *outlink, int reset)
         break;
     }
 
-    if (reset && s->block_samples > 0) {
+    if (s->block_samples > 0) {
         for (int i = 0; i < 3; i++) {
             if (!s->block[i])
                 s->block[i] = ff_get_audio_buffer(outlink, s->block_samples * 2);
             if (!s->block[i])
                 return AVERROR(ENOMEM);
-            av_samples_set_silence(s->block[i]->extended_data, 0, s->block_samples * 2,
-                                   s->block[i]->ch_layout.nb_channels, s->block[i]->format);
+            if (reset)
+                av_samples_set_silence(s->block[i]->extended_data, 0, s->block_samples * 2,
+                                       s->block[i]->ch_layout.nb_channels, s->block[i]->format);
         }
     }
 
