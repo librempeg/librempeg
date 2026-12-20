@@ -218,11 +218,14 @@ int ff_get_wav_header(AVFormatContext *s, AVIOContext *pb,
         par->sample_rate = 0;
     }
     /* override block_align for ADPCM AICA */
-    if (par->codec_id == AV_CODEC_ID_ADPCM_AICA)
+    if (par->codec_id == AV_CODEC_ID_ADPCM_AICA) {
         par->block_align = channels;
     /* override bits_per_coded_sample for G.726 */
-    if (par->codec_id == AV_CODEC_ID_ADPCM_G726 && par->sample_rate)
+    } else if (par->codec_id == AV_CODEC_ID_ADPCM_G726 &&
+               (par->bits_per_coded_sample < 2 || par->bits_per_coded_sample > 5)) {
         par->bits_per_coded_sample = par->bit_rate / par->sample_rate;
+    }
+
     if (par->codec_id == AV_CODEC_ID_ADPCM_RHETOREX && par->bits_per_coded_sample == 3)
         par->sample_rate = par->sample_rate * 3 / 4;
 
