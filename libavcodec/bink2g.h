@@ -1160,177 +1160,37 @@ static void bink2g_c_mc(Bink2Context *c, int x, int y,
                         int mv_x, int mv_y,
                         int mode)
 {
+    const int fx = mode & 3, fy = mode >> 2;
     uint8_t mtemp[9*9];
     uint16_t temp[8*9];
-    uint8_t *msrc;
+    const uint8_t *msrc = mtemp;
+    ptrdiff_t mstride = 9;
 
-    for (int y = 0; y < 9; y++) {
-        for (int x = 0; x < 9; x++)
-            mtemp[y*9 + x] = src[av_clip(mv_x+x, 0, width-1) + av_clip(mv_y+y, 0, height-1) * sstride];
+    if (mv_x >= 0 && mv_x + 9 <= width && mv_y >= 0 && mv_y + 9 <= height) {
+        msrc    = src + mv_y * (ptrdiff_t)sstride + mv_x;
+        mstride = sstride;
+    } else {
+        for (int y = 0; y < 9; y++) {
+            for (int x = 0; x < 9; x++)
+                mtemp[y*9 + x] = src[av_clip(mv_x+x, 0, width-1) + av_clip(mv_y+y, 0, height-1) * sstride];
+        }
     }
 
-    msrc = mtemp;
+    if (!mode) {
+        copy_block8(dst, msrc, stride, mstride, 8);
+        return;
+    }
 
-    switch (mode) {
-    case 0:
-        copy_block8(dst, msrc, stride, 9, 8);
-        break;
-    case 1:
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i] = av_clip_uint8(CH1FILTER(msrc + i, 2));
-            dst  += stride;
-            msrc += 9;
-        }
-        break;
-    case 2:
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i] = av_clip_uint8(CH2FILTER(msrc + i, 2));
-            dst  += stride;
-            msrc += 9;
-        }
-        break;
-    case 3:
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i] = av_clip_uint8(CH3FILTER(msrc + i, 2));
-            dst  += stride;
-            msrc += 9;
-        }
-        break;
-    case 4:
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i*stride] = av_clip_uint8(CV1FILTER(msrc + i*9, 9, 2));
-            dst  += 1;
-            msrc += 1;
-        }
-        break;
-    case 5:
-        for (int i = 0; i < 9; i++) {
-            for (int j = 0; j < 8; j++)
-                temp[i*8+j] = CH1FILTER(msrc + j, 0);
-            msrc += 9;
-        }
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i] = av_clip_uint8(CV1FILTER(temp+j*8+i, 8, 4));
-            dst  += stride;
-        }
-        break;
-    case 6:
-        for (int i = 0; i < 9; i++) {
-            for (int j = 0; j < 8; j++)
-                temp[i*8+j] = CH2FILTER(msrc + j, 0);
-            msrc += 9;
-        }
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i] = av_clip_uint8(CV1FILTER(temp+j*8+i, 8, 4));
-            dst  += stride;
-        }
-        break;
-    case 7:
-        for (int i = 0; i < 9; i++) {
-            for (int j = 0; j < 8; j++)
-                temp[i*8+j] = CH3FILTER(msrc + j, 0);
-            msrc += 9;
-        }
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i] = av_clip_uint8(CV1FILTER(temp+j*8+i, 8, 4));
-            dst  += stride;
-        }
-        break;
-    case 8:
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i*stride] = av_clip_uint8(CV2FILTER(msrc + i*9, 9, 2));
-            dst  += 1;
-            msrc += 1;
-        }
-        break;
-    case 9:
-        for (int i = 0; i < 9; i++) {
-            for (int j = 0; j < 8; j++)
-                temp[i*8+j] = CH1FILTER(msrc + j, 0);
-            msrc += 9;
-        }
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i] = av_clip_uint8(CV2FILTER(temp+j*8+i, 8, 4));
-            dst  += stride;
-        }
-        break;
-    case 10:
-        for (int i = 0; i < 9; i++) {
-            for (int j = 0; j < 8; j++)
-                temp[i*8+j] = CH2FILTER(msrc + j, 0);
-            msrc += 9;
-        }
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i] = av_clip_uint8(CV2FILTER(temp+j*8+i, 8, 4));
-            dst  += stride;
-        }
-        break;
-    case 11:
-        for (int i = 0; i < 9; i++) {
-            for (int j = 0; j < 8; j++)
-                temp[i*8+j] = CH3FILTER(msrc + j, 0);
-            msrc += 9;
-        }
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i] = av_clip_uint8(CV2FILTER(temp+j*8+i, 8, 4));
-            dst  += stride;
-        }
-        break;
-    case 12:
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i*stride] = av_clip_uint8(CV3FILTER(msrc + i*9, 9, 2));
-            dst  += 1;
-            msrc += 1;
-        }
-        break;
-    case 13:
-        for (int i = 0; i < 9; i++) {
-            for (int j = 0; j < 8; j++)
-                temp[i*8+j] = CH1FILTER(msrc + j, 0);
-            msrc += 9;
-        }
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i] = av_clip_uint8(CV3FILTER(temp+j*8+i, 8, 4));
-            dst  += stride;
-        }
-        break;
-    case 14:
-        for (int i = 0; i < 9; i++) {
-            for (int j = 0; j < 8; j++)
-                temp[i*8+j] = CH2FILTER(msrc + j, 0);
-            msrc += 9;
-        }
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i] = av_clip_uint8(CV3FILTER(temp+j*8+i, 8, 4));
-            dst  += stride;
-        }
-        break;
-    case 15:
-        for (int i = 0; i < 9; i++) {
-            for (int j = 0; j < 8; j++)
-                temp[i*8+j] = CH3FILTER(msrc + j, 0);
-            msrc += 9;
-        }
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++)
-                dst[i] = av_clip_uint8(CV3FILTER(temp+j*8+i, 8, 4));
-            dst  += stride;
-        }
-        break;
+    /* the weights are quarters both ways, all rounded at the end */
+    for (int j = 0; j < 9; j++) {
+        for (int i = 0; i < 8; i++)
+            temp[j*8 + i] = (4 - fx) * msrc[i] + fx * msrc[i + 1];
+        msrc += mstride;
+    }
+    for (int j = 0; j < 8; j++) {
+        for (int i = 0; i < 8; i++)
+            dst[i] = ((4 - fy) * temp[j*8 + i] + fy * temp[j*8 + 8 + i] + 8) >> 4;
+        dst += stride;
     }
 }
 
@@ -1384,39 +1244,43 @@ static void bink2g_y_mc(Bink2Context *c, int x, int y,
                         int mv_x, int mv_y, int mode)
 {
     uint8_t mtemp[21 * 21];
-    uint8_t *msrc;
+    const uint8_t *msrc = mtemp + 21 * 2 + 2;
+    ptrdiff_t mstride = 21;
 
-    for (int y = 0; y < 21; y++) {
-        for (int x = 0; x < 21; x++)
-            mtemp[y*21 + x] = src[av_clip(mv_x+x-2, 0, width-1) + av_clip(mv_y+y-2, 0, height-1) * sstride];
+    if (mv_x >= 2 && mv_x + 19 <= width && mv_y >= 2 && mv_y + 19 <= height) {
+        msrc    = src + mv_y * (ptrdiff_t)sstride + mv_x;
+        mstride = sstride;
+    } else {
+        for (int y = 0; y < 21; y++) {
+            for (int x = 0; x < 21; x++)
+                mtemp[y*21 + x] = src[av_clip(mv_x+x-2, 0, width-1) + av_clip(mv_y+y-2, 0, height-1) * sstride];
+        }
     }
 
-    msrc = mtemp + 21 * 2 + 2;
-
     if (mode == 0) {
-        copy_block16(dst, msrc, stride, 21, 16);
+        copy_block16(dst, msrc, stride, mstride, 16);
     } else if (mode == 1) {
         for (int j = 0; j < 16; j++) {
             for (int i = 0; i < 16; i++)
                 dst[i] = av_clip_uint8(LHFILTER(msrc + i));
             dst  += stride;
-            msrc += 21;
+            msrc += mstride;
         }
     } else if (mode == 2) {
         for (int j = 0; j < 16; j++) {
             for (int i = 0; i < 16; i++)
-                dst[i*stride] = av_clip_uint8(LVFILTER(msrc + i*21, 21));
-            dst  += 1;
-            msrc += 1;
+                dst[i] = av_clip_uint8(LVFILTER(msrc + i, mstride));
+            dst  += stride;
+            msrc += mstride;
         }
     } else if (mode == 3) {
         int16_t temp[21 * 16];
 
-        msrc -= 2*21;
+        msrc -= 2 * mstride;
         for (int i = 0; i < 21; i++) {
             for (int j = 0; j < 16; j++)
                 temp[i*16+j] = LHFILTER(msrc + j);
-            msrc += 21;
+            msrc += mstride;
         }
         for (int j = 0; j < 16; j++) {
             for (int i = 0; i < 16; i++)
