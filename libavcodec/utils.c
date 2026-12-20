@@ -50,6 +50,7 @@
 #include "internal.h"
 #include "mpeg4audio.h"
 #include "put_bits.h"
+#include "qdesign.h"
 #include "startcode.h"
 #include <stdlib.h>
 #include <limits.h>
@@ -633,6 +634,20 @@ static int get_audio_frame_duration(enum AVCodecID id, int sr, int ch, int ba,
         break;
     }
 #endif
+    case AV_CODEC_ID_QDM2:
+    case AV_CODEC_ID_QDMC: {
+        QDesignConfig cfg;
+
+        if (extradata_size < 36 || frame_bytes < 0)
+            break;
+        if (!ff_qdesign_read_extradata(&cfg, id, extradata, extradata_size))
+            return 0;
+        if (!frame_bytes)
+            return cfg.frame_size;
+        if (!cfg.block_size || frame_bytes % cfg.block_size)
+            return 0;
+        return blocks_duration(frame_bytes / cfg.block_size, cfg.frame_size);
+    }
     case AV_CODEC_ID_ADPCM_IMA_QT: return   64;
     case AV_CODEC_ID_RCAVOC:       return   80;
     case AV_CODEC_ID_ADPCM_EA_XAS: return  128;
@@ -695,7 +710,7 @@ static int get_audio_frame_duration(enum AVCodecID id, int sr, int ch, int ba,
     }
 
     if (frame_bytes > 0) {
-        /* calc from frame_bytes only */
+        /* calc from frame_bytes, and the code width for G.726 */
         int64_t d = INT64_MIN;
         switch(id) {
         case AV_CODEC_ID_TRUESPEECH : d = 240LL * (frame_bytes / 32); break;
@@ -797,9 +812,9 @@ static int get_audio_frame_duration(enum AVCodecID id, int sr, int ch, int ba,
             case AV_CODEC_ID_XAN_DPCM:
                 return (frame_bytes - 2 * ch) / ch;
             case AV_CODEC_ID_MACE3:
-                return 3 * frame_bytes / ch;
             case AV_CODEC_ID_MACE6:
-                return 6 * frame_bytes / ch;
+                d = frame_bytes * (id == AV_CODEC_ID_MACE3 ? 3LL : 6LL) / ch;
+                return d <= INT_MAX ? d : 0;
             case AV_CODEC_ID_PCM_LXF:
                 return 2 * (frame_bytes / (5 * ch));
             case AV_CODEC_ID_IAC:
@@ -862,6 +877,8 @@ static int get_audio_frame_duration(enum AVCodecID id, int sr, int ch, int ba,
                 case AV_CODEC_ID_ADPCM_XMD:
                     tmp = blocks * 32;
                     break;
+                case AV_CODEC_ID_ADPCM_SANYO:
+                    return extradata_size == 2 && AV_RL16(extradata) ? blocks_duration(blocks, AV_RL16(extradata)) : 0;
                 case AV_CODEC_ID_ADPCM_PT:
                     tmp = blocks * (2 + FFMAX(ba/ch - 5, 0) * 2);
                     break;
