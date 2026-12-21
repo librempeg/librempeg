@@ -186,6 +186,13 @@ fate-hls-fmp4-movflags: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -v error -count_pa
     run ffprobe$(PROGSSUF)$(EXESUF) -v error -count_packets \
     -show_entries stream=nb_read_packets -of default=nw=1 $(TARGET_PATH)/tests/data/hls_fmp4_hybrid_fragmented.m3u8
 
+FATE_HLSENC-$(call ALLYES, MPEGTS_DEMUXER HLS_MUXER MPEGTS_MUXER LAVFI_INDEV SINE_FILTER PCM_S16$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER MP2FIXED_ENCODER FILE_PROTOCOL) += fate-hls-id3-codecs
+fate-hls-id3-codecs: CLEANFILES = tests/data/fate/hls-id3-codecs.dir/*
+fate-hls-id3-codecs: CMD = mkdir -p tests/data/fate/hls-id3-codecs.dir && \
+    ffmpeg -i $(TARGET_SAMPLES)/mpegts/id3.ts -f lavfi -i sine=r=48000:d=1 -map 0 -map 1 -c copy -c:a mp2fixed -f hls -master_pl_name master.m3u8 \
+        -y $(TARGET_PATH)/tests/data/fate/hls-id3-codecs.dir/out.m3u8 && \
+    grep -o "CODECS=.*" tests/data/fate/hls-id3-codecs.dir/master.m3u8
+
 FATE_SAMPLES_FFMPEG += $(FATE_HLSENC-yes)
 tests/data/hls-fmp4-cbcs.m3u8: TAG = GEN
 tests/data/hls-fmp4-cbcs.m3u8: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data
