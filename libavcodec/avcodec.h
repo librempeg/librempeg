@@ -991,14 +991,18 @@ typedef struct AVCodecContext {
 #endif
 
     /**
-     * minimum MB Lagrange multiplier
+     * minimum MB Lagrange multiplier, 0 for automatic.
+     * With MPEG-2 nonlinear quantization, automatic limits follow the picture
+     * limits including picture-type factors. Otherwise the default is 2*FF_QP2LAMBDA.
      * - encoding: Set by user.
      * - decoding: unused
      */
     int mb_lmin;
 
     /**
-     * maximum MB Lagrange multiplier
+     * maximum MB Lagrange multiplier, 0 for automatic.
+     * With MPEG-2 nonlinear quantization, automatic limits follow the picture
+     * limits including picture-type factors. Otherwise the default is 31*FF_QP2LAMBDA.
      * - encoding: Set by user.
      * - decoding: unused
      */
@@ -1941,6 +1945,16 @@ typedef struct AVCodecContext {
      * - decoding: Set by libavcodec
      */
     enum AVAlphaMode alpha_mode;
+
+    /**
+     * Skip prediction (intra prediction and motion compensation) for
+     * selected frames. When skip_pred and skip_idct both discard a frame,
+     * the decoder may skip all pixel operations for it and output it with
+     * valid metadata and undefined pixels.
+     * - encoding: unused
+     * - decoding: Set by user.
+     */
+    enum AVDiscard skip_pred;
 } AVCodecContext;
 
 /**
