@@ -107,8 +107,7 @@ static int bink2_decode_slice(AVCodecContext *avctx, void *arg, int jobnr, int t
 {
     Bink2Context * const c = avctx->priv_data;
     const Bink2SliceJob *job = arg;
-    /* 'f' has no known sample with threads: its slices run in order in one context */
-    Bink2Context * const s = &c->slice[c->version <= 'f' ? 0 : jobnr];
+    Bink2Context * const s = &c->slice[jobnr];
     GetBitContext *gb = &s->gb;
     const int start = jobnr ? c->slice_height[jobnr - 1] : 0;
     const int end   = c->slice_height[jobnr];
@@ -229,12 +228,7 @@ static int bink2_decode_frame(AVCodecContext *avctx, AVFrame *frame,
             job.start[i + 1] = 8 * job.end[i];
     }
 
-    if (c->version <= 'f') {
-        for (int i = 0; i < c->num_slices && rets[0] >= 0; i++)
-            rets[0] = bink2_decode_slice(avctx, &job, i, 0);
-    } else {
-        avctx->execute2(avctx, bink2_decode_slice, &job, rets, c->num_slices);
-    }
+    avctx->execute2(avctx, bink2_decode_slice, &job, rets, c->num_slices);
     for (int i = 0; i < c->num_slices; i++)
         if (rets[i] < 0)
             return rets[i];
