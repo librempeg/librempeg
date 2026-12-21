@@ -538,7 +538,7 @@ static int filter_frame(AVFilterContext *ctx,
     PreMultiplyContext *s = ctx->priv;
     AVFilterLink *outlink = ctx->outputs[0];
 
-    if (ff_filter_disabled(ctx) || outlink->alpha_mode == base->alpha_mode) {
+    if (ff_filter_disabled(ctx) || (s->inplace && outlink->alpha_mode == base->alpha_mode)) {
         *out = av_frame_clone(base);
         if (!*out)
             return AVERROR(ENOMEM);
