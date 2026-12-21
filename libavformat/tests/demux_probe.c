@@ -19,17 +19,23 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "libavutil/channel_layout.h"
 #include "libavutil/dict.h"
 #include "libavutil/error.h"
 #include "libavutil/log.h"
+#include "libavutil/macros.h"
 #include "libavutil/pixdesc.h"
 #include "libavutil/pixfmt.h"
+#include "libavcodec/codec_id.h"
 #include "libavformat/avformat.h"
 #include "libavformat/demux.h"
+
+enum { MAX_PACKETS = 450 };
 
 static int packets_read;
 static int corrupt_after;
 static int corrupt_duration;
+static enum AVCodecID audio_codec_id;
 
 static int read_header(AVFormatContext *s)
 {
@@ -37,6 +43,15 @@ static int read_header(AVFormatContext *s)
 
     if (!st)
         return AVERROR(ENOMEM);
+    if (audio_codec_id != AV_CODEC_ID_NONE) {
+        /* One tick per synthetic packet: 1152 samples at 44100 Hz. */
+        st->time_base = (AVRational) { 32, 1225 };
+        st->codecpar->codec_type  = AVMEDIA_TYPE_AUDIO;
+        st->codecpar->codec_id    = audio_codec_id;
+        st->codecpar->sample_rate = 44100;
+        st->codecpar->ch_layout   = (AVChannelLayout)AV_CHANNEL_LAYOUT_MONO;
+        return 0;
+    }
     st->time_base = (AVRational) { 1, 15 };
     st->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
     st->codecpar->codec_id   = AV_CODEC_ID_RAWVIDEO;
@@ -50,7 +65,7 @@ static int read_packet(AVFormatContext *s, AVPacket *pkt)
 {
     int ret;
 
-    if (packets_read >= 450)
+    if (packets_read >= MAX_PACKETS)
         return AVERROR_EOF;
     ret = av_new_packet(pkt, 1);
     if (ret < 0)
@@ -110,7 +125,7 @@ static int test_stream_options(void)
     int ret;
 
     packets_read = 0;
-    corrupt_after = 450;
+    corrupt_after = MAX_PACKETS;
     ret = av_dict_set(&opts[0], "color_primaries", "bt709", 0);
     if (ret >= 0)
         ret = av_dict_set(&opts[1], "color_primaries", "smpte170m", 0);
@@ -127,6 +142,47 @@ static int test_stream_options(void)
     return ret;
 }
 
+static int test_no_decoder_frame_size(void)
+{
+    static const enum AVCodecID codecs[] = {
+        AV_CODEC_ID_MP1,
+        AV_CODEC_ID_MP2,
+        AV_CODEC_ID_MP3,
+        AV_CODEC_ID_CODEC2,
+    };
+
+    /* Silence expected codec_whitelist errors when decoders are built in. */
+    av_log_set_level(AV_LOG_QUIET);
+    corrupt_after = MAX_PACKETS;
+    for (int i = 0; i < FF_ARRAY_ELEMS(codecs); i++) {
+        AVFormatContext *s = avformat_alloc_context();
+        AVDictionary *opts = NULL;
+        int ret;
+
+        if (!s)
+            return 1;
+        packets_read = 0;
+        audio_codec_id = codecs[i];
+        s->max_analyze_duration = 5000000;
+        ret = av_dict_set(&opts, "codec_whitelist", "", 0);
+        if (ret < 0) {
+            avformat_free_context(s);
+            return 1;
+        }
+        ret = avformat_open_input(&s, NULL, &test_demuxer.p, &opts);
+        av_dict_free(&opts);
+        if (ret >= 0)
+            ret = avformat_find_stream_info(s, NULL);
+        if (ret >= 0)
+            printf("%s-no-decoder: packets=%d\n",
+                   avcodec_get_name(codecs[i]), packets_read);
+        avformat_close_input(&s);
+        if (ret < 0)
+            return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     av_log_set_level(AV_LOG_ERROR);
@@ -140,7 +196,7 @@ int main(int argc, char **argv)
         if (!s)
             return 1;
         packets_read = 0;
-        corrupt_after = corrupt ? 5 : 450;
+        corrupt_after = corrupt ? 5 : MAX_PACKETS;
         corrupt_duration = corrupt == 2 ? 2 : 1;
         s->max_analyze_duration = 500000;
         /* Keep probing for FPS until the analysis-duration limit stops it. */
@@ -158,5 +214,5 @@ int main(int argc, char **argv)
         if (ret < 0)
             return 1;
     }
-    return 0;
+    return test_no_decoder_frame_size();
 }

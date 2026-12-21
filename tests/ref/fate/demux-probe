@@ -1,3 +1,7 @@
 clean: packets=11 fps=15/1
 corrupt: packets=11 fps=15/1
 corrupt-long: packets=9 fps=15/1
+mp1-no-decoder: packets=1
+mp2-no-decoder: packets=1
+mp3-no-decoder: packets=1
+codec2-no-decoder: packets=1

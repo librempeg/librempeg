@@ -2361,7 +2361,8 @@ static int has_codec_parameters(const AVStream *st, const char **errmsg_ptr)
         FAIL("unknown codec");
     switch (avctx->codec_type) {
     case AVMEDIA_TYPE_AUDIO:
-        if (!avctx->frame_size && determinable_frame_size(avctx))
+        if (sti->info->found_decoder >= 0 &&
+            !avctx->frame_size && determinable_frame_size(avctx))
             FAIL("unspecified frame size");
         if (sti->info->found_decoder >= 0 &&
             avctx->sample_fmt == AV_SAMPLE_FMT_NONE)
@@ -2996,6 +2997,13 @@ int avformat_find_stream_info(AVFormatContext *ic, AVDictionary **options)
             int count;
 
             if (!has_codec_parameters(st, NULL))
+                break;
+            /* The MPEG audio parser may need more than one header to
+             * correct the layer reported by the container. It sets
+             * duration once it has confirmed the layer. */
+            if (sti->info->found_decoder < 0 && sti->need_parsing &&
+                sti->parser && !sti->parser->duration &&
+                !sti->avctx->frame_size && determinable_frame_size(sti->avctx))
                 break;
             /* If the timebase is coarse (like the usual millisecond precision
              * of mkv), we need to analyze more frames to reliably arrive at
