@@ -119,11 +119,12 @@ static int bink2_decode_slice(AVCodecContext *avctx, void *arg, int jobnr, int t
 
     for (int i = 0; i < 4; i++) {
         const int shift = (i == 1 || i == 2);
+        const int p     = shift && c->swap_uv ? 3 - i : i;
 
-        src[i]     = c->last->data[i];
-        sstride[i] = c->last->linesize[i];
-        stride[i]  = job->frame->linesize[i];
-        dst[i]     = job->frame->data[i] ? job->frame->data[i] + (start >> shift) * (ptrdiff_t)stride[i] : NULL;
+        src[i]     = c->last->data[p];
+        sstride[i] = c->last->linesize[p];
+        stride[i]  = job->frame->linesize[p];
+        dst[i]     = job->frame->data[p] ? job->frame->data[p] + (start >> shift) * (ptrdiff_t)stride[i] : NULL;
     }
     stride[4] = sstride[4] = c->plane5_stride;
     dst[4]    = c->has_plane5 ? c->plane5[c->plane5_cur] + start * (ptrdiff_t)stride[4] : NULL;
@@ -318,6 +319,15 @@ static av_cold int bink2_decode_init(AVCodecContext *avctx)
     av_log(avctx, AV_LOG_DEBUG, "flags: 0x%X\n", c->flags);
     c->has_alpha = c->flags & BINK_FLAG_ALPHA;
     c->has_plane5 = (c->flags & BINK_FLAG_PLANE5) && c->version >= 'g';
+    if (c->has_plane5) {
+        /* These files carry PQ-coded ICtCp, full range, with the two chroma
+         * planes in the other order. The chroma neutral is not 128 (about
+         * 101/148 in the files seen); it is left to the application. */
+        c->swap_uv             = 1;
+        avctx->color_primaries = AVCOL_PRI_BT2020;
+        avctx->color_trc       = AVCOL_TRC_SMPTE2084;
+        avctx->colorspace      = AVCOL_SPC_ICTCP;
+    }
     c->avctx = avctx;
 
     c->last = av_frame_alloc();

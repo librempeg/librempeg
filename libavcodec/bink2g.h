@@ -1667,7 +1667,7 @@ static int bink2_filter_band(AVCodecContext *avctx, void *arg, int jobnr, int th
     const int thr   = (c->frame_flags & 0xFF) * 8;
     const int comp  = jobnr / BINK2_FILTER_BANDS;
     const int band  = jobnr % BINK2_FILTER_BANDS;
-    const int plane = (comp == 1 || comp == 2) ? 3 - comp : comp;
+    const int plane = (comp == 1 || comp == 2) && !c->swap_uv ? 3 - comp : comp;
     const int shift = (comp == 1 || comp == 2);
     const int bw    = (avctx->coded_width  >> shift) >> 3;
     const int bh    = (avctx->coded_height >> shift) >> 3;

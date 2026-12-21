@@ -96,6 +96,7 @@ typedef struct Bink2Context {
     int             version;              ///< internal Bink file version
     int             has_alpha;
     int             has_plane5;           ///< BINK_FLAG_PLANE5: decoded to keep in step, not output
+    int             swap_uv;              ///< the two chroma planes are coded in the other order
     uint8_t         *plane5_buf[2];
     uint8_t         *plane5[2];           ///< this frame's and the last frame's fifth plane
     int             plane5_stride;
