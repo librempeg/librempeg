@@ -1391,7 +1391,9 @@ static void bink2g_store_mb_info(Bink2Context *c, int type)
     if (type == INTRA_BLOCK)
         return;
 
-    for (int p = 0; p < 4; p += 3) {
+    for (int p = 0; p < 5; p += p ? 1 : 3) {
+        if (p == 4 && !c->has_plane5)
+            break;
         for (int by = 0; by < 4; by++)
             memset(c->block_info[p] + (c->mb_y * 4 + by) * c->block_info_stride[p] + c->mb_pos * 4,
                    0, 4 * sizeof(**c->block_info));
@@ -1717,8 +1719,8 @@ static void bink2_loop_filter(Bink2Context *c, AVFrame *frame, int has_alpha)
 }
 
 static int bink2g_decode_slice(Bink2Context *c,
-                               uint8_t *dst[4], int stride[4],
-                               uint8_t *src[4], int sstride[4],
+                               uint8_t *dst[5], int stride[5],
+                               uint8_t *src[5], int sstride[5],
                                int is_kf, int start, int end)
 {
     const int has_alpha = c->has_alpha && !(c->frame_flags & 0x80000);
@@ -1743,8 +1745,8 @@ static int bink2g_decode_slice(Bink2Context *c,
 
     for (int y = start; y < end; y += 32) {
         int types_lru[4] = { MOTION_BLOCK, RESIDUE_BLOCK, SKIP_BLOCK, INTRA_BLOCK };
-        unsigned y_cbp_intra = 0, u_cbp_intra = 0, v_cbp_intra = 0, a_cbp_intra = 0;
-        unsigned y_cbp_inter = 0, u_cbp_inter = 0, v_cbp_inter = 0, a_cbp_inter = 0;
+        unsigned y_cbp_intra = 0, u_cbp_intra = 0, v_cbp_intra = 0, a_cbp_intra = 0, p_cbp_intra = 0;
+        unsigned y_cbp_inter = 0, u_cbp_inter = 0, v_cbp_inter = 0, a_cbp_inter = 0, p_cbp_inter = 0;
 
         memset(c->current_q, 0, ((w + 31) / 32) * sizeof(*c->current_q));
         memset(c->current_mv, 0, ((w + 31) / 32) * sizeof(*c->current_mv));
@@ -1799,6 +1801,13 @@ static int bink2g_decode_slice(Bink2Context *c,
                     if (ret < 0)
                         goto fail;
                 }
+                if (c->has_plane5) {
+                    c->comp = 4;
+                    ret = bink2g_decode_intra_luma(c, gb, c->iblock, &p_cbp_intra, *intra_q, &c->dsp,
+                                                   dst[4] + x, stride[4], flags);
+                    if (ret < 0)
+                        goto fail;
+                }
                 break;
             case SKIP_BLOCK:
                 ret = update_intra_q(c, intra_q, 0, flags);
@@ -1818,6 +1827,9 @@ static int bink2g_decode_slice(Bink2Context *c,
                     if (has_alpha)
                         bink2g_mcompensate_luma(c, x, y, dst[3], stride[3],
                                                 src[3], sstride[3], ref_w, ref_h);
+                    if (c->has_plane5)
+                        bink2g_mcompensate_luma(c, x, y, dst[4], stride[4],
+                                                src[4], sstride[4], ref_w, ref_h);
                     break;
                 }
                 copy_block16(dst[0] + x, src[0] + x + sstride[0] * y,
@@ -1833,6 +1845,12 @@ static int bink2g_decode_slice(Bink2Context *c,
                                  stride[3], sstride[3], 32);
                     copy_block16(dst[3] + x + 16, src[3] + x + 16 + sstride[3] * y,
                                  stride[3], sstride[3], 32);
+                }
+                if (c->has_plane5) {
+                    copy_block16(dst[4] + x, src[4] + x + sstride[4] * y,
+                                 stride[4], sstride[4], 32);
+                    copy_block16(dst[4] + x + 16, src[4] + x + 16 + sstride[4] * y,
+                                 stride[4], sstride[4], 32);
                 }
                 break;
             case MOTION_BLOCK:
@@ -1872,6 +1890,15 @@ static int bink2g_decode_slice(Bink2Context *c,
                     ret = bink2g_mcompensate_luma(c, x, y,
                                                   dst[3], stride[3],
                                                   src[3], sstride[3],
+                                                  ref_w, ref_h);
+                    if (ret < 0)
+                        goto fail;
+                }
+                if (c->has_plane5) {
+                    c->comp = 4;
+                    ret = bink2g_mcompensate_luma(c, x, y,
+                                                  dst[4], stride[4],
+                                                  src[4], sstride[4],
                                                   ref_w, ref_h);
                     if (ret < 0)
                         goto fail;
@@ -1919,6 +1946,15 @@ static int bink2g_decode_slice(Bink2Context *c,
                     if (ret < 0)
                         goto fail;
                 }
+                if (c->has_plane5) {
+                    c->comp = 4;
+                    ret = bink2g_mcompensate_luma(c, x, y,
+                                                  dst[4], stride[4],
+                                                  src[4], sstride[4],
+                                                  ref_w, ref_h);
+                    if (ret < 0)
+                        goto fail;
+                }
                 c->comp = 0;
                 ret = bink2g_decode_inter_luma(c, gb, c->iblock, &y_cbp_inter, *inter_q, &c->dsp,
                                                dst[0] + x, stride[0], flags);
@@ -1946,6 +1982,13 @@ static int bink2g_decode_slice(Bink2Context *c,
                     if (ret < 0)
                         goto fail;
                 }
+                if (c->has_plane5) {
+                    c->comp = 4;
+                    ret = bink2g_decode_inter_luma(c, gb, c->iblock, &p_cbp_inter, *inter_q, &c->dsp,
+                                                   dst[4] + x, stride[4], flags);
+                    if (ret < 0)
+                        goto fail;
+                }
                 break;
             default:
                 return AVERROR_INVALIDDATA;
@@ -1959,6 +2002,8 @@ static int bink2g_decode_slice(Bink2Context *c,
                 bink2g_average_chroma(c, x/2, 0, dst[1], stride[1], c->current_idc[c->mb_pos].dc[2]);
                 if (has_alpha)
                     bink2g_average_luma(c, x, 0, dst[3], stride[3], c->current_idc[c->mb_pos].dc[3]);
+                if (c->has_plane5)
+                    bink2g_average_luma(c, x, 0, dst[4], stride[4], c->current_idc[c->mb_pos].dc[4]);
             }
         }
 
@@ -1966,6 +2011,7 @@ static int bink2g_decode_slice(Bink2Context *c,
         dst[1] += stride[1] * 16;
         dst[2] += stride[2] * 16;
         dst[3] += stride[3] * 32;
+        dst[4] += stride[4] * 32;
 
         FFSWAP(MVPredict *, c->current_mv, c->prev_mv);
         FFSWAP(QuantPredict *, c->current_q, c->prev_q);
