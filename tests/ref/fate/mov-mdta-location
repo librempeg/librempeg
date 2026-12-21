@@ -1,0 +1,17 @@
+ff05a0a1852d10d744c1fbbfe08991cf *tests/data/fate/mov-mdta-location.mov
+1136 tests/data/fate/mov-mdta-location.mov
+#extradata 0:       30, 0x434804d7
+#tb 0: 1/16384
+#media_type 0: video
+#codec_id 0: mpeg4
+#dimensions 0: 2x2
+#sar 0: 1/1
+0,          0,          0,    16384,       17, 0x13820331
+[FORMAT]
+TAG:major_brand=qt  
+TAG:minor_version=512
+TAG:compatible_brands=qt  
+TAG:location=+48.858435+002.294481/Paris
+TAG:location-fre=+48.858435+002.294481/Paris
+TAG:com.apple.quicktime.location.ISO6709=+51.388912+006.861134/
+[/FORMAT]

@@ -1,0 +1,16 @@
+88f7dc6d5617638191a00bab54bcab30 *tests/data/fate/mov-qt-metadata-mp4.mp4
+907 tests/data/fate/mov-qt-metadata-mp4.mp4
+#extradata 0:       30, 0x434804d7
+#tb 0: 1/16384
+#media_type 0: video
+#codec_id 0: mpeg4
+#dimensions 0: 2x2
+#sar 0: 1/1
+0,          0,          0,    16384,       17, 0x13820331
+[FORMAT]
+TAG:major_brand=isom
+TAG:minor_version=512
+TAG:compatible_brands=isomiso2mp41
+TAG:location=+51.3889+006.8611+000.000/
+TAG:com.apple.quicktime.creationdate=2026-11-13T15:24:50-0800
+[/FORMAT]

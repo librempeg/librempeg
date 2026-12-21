@@ -467,6 +467,7 @@ typedef struct MOVContext {
     MOVTrackExt *trex_data;
     unsigned trex_count;
     int itunes_metadata;  ///< metadata are itunes style
+    AVDictionary *udta_fallback; ///< movie loci and date, used when no other box has them
     int handbrake_version;
     int *chapter_tracks;
     unsigned int nb_chapter_tracks;

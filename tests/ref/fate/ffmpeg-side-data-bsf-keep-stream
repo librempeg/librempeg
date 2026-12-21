@@ -1,5 +1,5 @@
-67e63ff112232bf042b293f1fae90c0c *tests/data/fate/ffmpeg-side-data-bsf-keep-stream.mov
-61851 tests/data/fate/ffmpeg-side-data-bsf-keep-stream.mov
+a1e3df42796ceb0d8becef67192da333 *tests/data/fate/ffmpeg-side-data-bsf-keep-stream.mov
+62281 tests/data/fate/ffmpeg-side-data-bsf-keep-stream.mov
 #extradata 0:       29, 0x757e07f6
 #tb 0: 1/19200
 #media_type 0: video

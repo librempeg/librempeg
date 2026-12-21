@@ -1,5 +1,5 @@
-2bdb1ece799ca18c3ba5815d1c37016e *tests/data/fate/mov-qt-metadata.mov
-842 tests/data/fate/mov-qt-metadata.mov
+100e6c37c2eb68965d30c09192ecb9aa *tests/data/fate/mov-qt-metadata.mov
+1327 tests/data/fate/mov-qt-metadata.mov
 #extradata 0:       30, 0x434804d7
 #tb 0: 1/16384
 #media_type 0: video
@@ -11,6 +11,13 @@
 TAG:major_brand=qt  
 TAG:minor_version=512
 TAG:compatible_brands=qt  
+TAG:com.apple.quicktime.make=Apple
+TAG:com.apple.quicktime.model=Edited
+TAG:com.apple.quicktime.creationdate=2026-11-13T15:24:50-0800
+TAG:com.apple.quicktime.location.ISO6709=+48.8584+002.2945/
+TAG:com.apple.quicktime.content.identifier=Kept
 TAG:artist=Performer
 TAG:author=Writer
+TAG:model=Edited
+TAG:location=+48.8584+002.2945/
 [/FORMAT]

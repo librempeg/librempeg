@@ -581,7 +581,14 @@ is ignored.
 skip writing the mfra/tfra/mfro trailer for fragmented files
 
 @item use_metadata_tags
-use mdta atom for metadata
+Write all movie metadata keys as @code{mdta}. 3GP, 3G2 and PSP ignore this flag.
+Without it, MOV writes only the @code{com.apple.quicktime.*} keys this way, and
+@code{date}, @code{location} and other generic tags replace the values of the
+equivalent QuickTime keys. The other formats except PSP then write a QuickTime
+location in decimal degrees as @code{loci}. MP4 writes the QuickTime capture
+date as @code{date} user data; without this flag, a generic @code{date} takes
+precedence. To remove the location, clear @code{location}, any
+@code{location-@var{lang}} and @code{com.apple.quicktime.location.ISO6709}.
 
 @item write_colr
 write colr atom even if the color info is unspecified. This flag is

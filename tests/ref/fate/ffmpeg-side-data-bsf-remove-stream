@@ -1,5 +1,5 @@
-17c390772b6ac67f66555637b20f6c7f *tests/data/fate/ffmpeg-side-data-bsf-remove-stream.mov
-61851 tests/data/fate/ffmpeg-side-data-bsf-remove-stream.mov
+c016ad9aef15e6efa8b33f8ed77367a4 *tests/data/fate/ffmpeg-side-data-bsf-remove-stream.mov
+62281 tests/data/fate/ffmpeg-side-data-bsf-remove-stream.mov
 #extradata 0:       29, 0x757e07f6
 #tb 0: 1/19200
 #media_type 0: video
