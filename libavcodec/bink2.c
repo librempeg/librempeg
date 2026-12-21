@@ -113,8 +113,8 @@ static int bink2_decode_slice(AVCodecContext *avctx, void *arg, int jobnr, int t
     GetBitContext *gb = &s->gb;
     const int start = jobnr ? c->slice_height[jobnr - 1] : 0;
     const int end   = c->slice_height[jobnr];
-    uint8_t *dst[4], *src[4];
-    int stride[4], sstride[4];
+    uint8_t *dst[5], *src[5];
+    int stride[5], sstride[5];
     int ret, left;
 
     for (int i = 0; i < 4; i++) {
@@ -125,6 +125,9 @@ static int bink2_decode_slice(AVCodecContext *avctx, void *arg, int jobnr, int t
         stride[i]  = job->frame->linesize[i];
         dst[i]     = job->frame->data[i] ? job->frame->data[i] + (start >> shift) * (ptrdiff_t)stride[i] : NULL;
     }
+    stride[4] = sstride[4] = c->plane5_stride;
+    dst[4]    = c->has_plane5 ? c->plane5[c->plane5_cur] + start * (ptrdiff_t)stride[4] : NULL;
+    src[4]    = c->plane5[!c->plane5_cur];
 
     s->frame_flags = c->frame_flags;
     if ((ret = init_get_bits8(gb, job->pkt->data, job->pkt->size)) < 0)
@@ -246,6 +249,8 @@ static int bink2_decode_frame(AVCodecContext *avctx, AVFrame *frame,
 
     if ((ret = av_frame_replace(c->last, frame)) < 0)
         return ret;
+    if (c->has_plane5)
+        c->plane5_cur = !c->plane5_cur;
 
     *got_frame = 1;
 
@@ -312,6 +317,7 @@ static av_cold int bink2_decode_init(AVCodecContext *avctx)
     c->flags = AV_RL32(avctx->extradata);
     av_log(avctx, AV_LOG_DEBUG, "flags: 0x%X\n", c->flags);
     c->has_alpha = c->flags & BINK_FLAG_ALPHA;
+    c->has_plane5 = (c->flags & BINK_FLAG_PLANE5) && c->version >= 'g';
     c->avctx = avctx;
 
     c->last = av_frame_alloc();
@@ -336,7 +342,7 @@ static av_cold int bink2_decode_init(AVCodecContext *avctx)
     if (!c->row_cbp)
         return AVERROR(ENOMEM);
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 4 + c->has_plane5; i++) {
         const int shift = (i == 1 || i == 2) ? 4 : 3;
 
         c->block_info_stride[i] = avctx->coded_width >> shift;
@@ -350,6 +356,18 @@ static av_cold int bink2_decode_init(AVCodecContext *avctx)
     c->quad_mv = av_calloc(c->quad_mv_stride * (avctx->coded_height >> 4), sizeof(*c->quad_mv));
     if (!c->quad_mv)
         return AVERROR(ENOMEM);
+
+    if (c->has_plane5) {
+        /* like a luma plane of the reference: whole macroblocks plus a
+         * margin for the motion compensation's reads around the edges */
+        c->plane5_stride = avctx->coded_width + 64;
+        for (int i = 0; i < 2; i++) {
+            c->plane5_buf[i] = av_calloc(c->plane5_stride, avctx->coded_height + 64);
+            if (!c->plane5_buf[i])
+                return AVERROR(ENOMEM);
+            c->plane5[i] = c->plane5_buf[i] + 32 * c->plane5_stride + 32;
+        }
+    }
 
     c->slice = av_calloc(BINK2_MAX_SLICES, sizeof(*c->slice));
     if (!c->slice)
@@ -405,8 +423,10 @@ static av_cold int bink2_decode_end(AVCodecContext *avctx)
     av_freep(&c->slice);
     av_freep(&c->col_cbp);
     av_freep(&c->row_cbp);
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 5; i++)
         av_freep(&c->block_info[i]);
+    av_freep(&c->plane5_buf[0]);
+    av_freep(&c->plane5_buf[1]);
     av_freep(&c->quad_mv);
 
     return 0;

@@ -57,6 +57,7 @@ static const uint8_t bink2_next_skips[] = {
 #define BINK2_MAX_SLICES 8
 #define BINK2_FILTER_BANDS 8
 #define BINK_FLAG_ALPHA 0x00100000
+#define BINK_FLAG_PLANE5 0x00000004 ///< a fifth full-size plane, coded after alpha
 #define LHFILTER(src)    ((((((src)[0]+(src)[1])*19)>> 1)-((src)[-1]+(src)[2  ])*2+(((src)[-2  ]+(src)[3  ])>>1)+8)>>4)
 #define LVFILTER(src, i) ((((((src)[0]+(src)[i])*19)>> 1)-((src)[-i]+(src)[2*i])*2+(((src)[-2*i]+(src)[3*i])>>1)+8)>>4)
 
@@ -71,7 +72,7 @@ typedef struct DCPredict {
 } DCPredict;
 
 typedef struct DCIPredict {
-    int dc[4][16];
+    int dc[5][16];
     int block_type;
 } DCIPredict;
 
@@ -94,6 +95,11 @@ typedef struct Bink2Context {
     AVFrame         *last;
     int             version;              ///< internal Bink file version
     int             has_alpha;
+    int             has_plane5;           ///< BINK_FLAG_PLANE5: decoded to keep in step, not output
+    uint8_t         *plane5_buf[2];
+    uint8_t         *plane5[2];           ///< this frame's and the last frame's fifth plane
+    int             plane5_stride;
+    int             plane5_cur;
 
     DECLARE_ALIGNED(16, float, block[4][64]);
     DECLARE_ALIGNED(16, int16_t, iblock[4][64]);
@@ -119,8 +125,8 @@ typedef struct Bink2Context {
     int             num_slices;
     int             slice_height[8];
 
-    uint16_t        *block_info[4];       ///< per 8x8 block (Y, U, V, A): intra << 15 | AC class << 13 | DC
-    int             block_info_stride[4];
+    uint16_t        *block_info[5];       ///< per 8x8 block (Y, U, V, A, plane 5): intra << 15 | AC class << 13 | DC
+    int             block_info_stride[5];
     int16_t         (*quad_mv)[2];        ///< motion vector of each 16x16 luma quadrant
     int             quad_mv_stride;
 
