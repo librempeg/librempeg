@@ -226,6 +226,8 @@ int attribute_align_arg av_buffersrc_add_frame_flags(AVFilterContext *ctx, AVFra
     enum AVColorRange color_range;
     enum AVAlphaMode alpha_mode;
     enum AVChromaLocation chroma_location;
+    const AVChannelLayout *ch_layout;
+    AVChannelLayout unknown_layout = { 0 };
     AVFrame *copy;
     int64_t last_pts;
     int move, ret;
@@ -242,6 +244,7 @@ int attribute_align_arg av_buffersrc_add_frame_flags(AVFilterContext *ctx, AVFra
     color_range     = frame->color_range;
     alpha_mode      = frame->alpha_mode;
     chroma_location = frame->chroma_location;
+    ch_layout       = &frame->ch_layout;
 
     move = frame->buf[0] && !(flags & AV_BUFFERSRC_FLAG_KEEP_REF);
 
@@ -257,11 +260,10 @@ int attribute_align_arg av_buffersrc_add_frame_flags(AVFilterContext *ctx, AVFra
         case AVMEDIA_TYPE_AUDIO:
             /* For layouts unknown on input but known on link after negotiation. */
             if (frame->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC && frame->ch_layout.nb_channels == s->ch_layout.nb_channels) {
-                ret = av_channel_layout_copy(&frame->ch_layout, &s->ch_layout);
-                if (ret < 0)
-                    return ret;
+                unknown_layout = frame->ch_layout;
+                ch_layout      = &s->ch_layout;
             }
-            CHECK_AUDIO_PARAM_CHANGE(ctx, s, frame->sample_rate, frame->ch_layout,
+            CHECK_AUDIO_PARAM_CHANGE(ctx, s, frame->sample_rate, (*ch_layout),
                                      frame->format, frame->pts);
             break;
         default:
@@ -278,6 +280,12 @@ int attribute_align_arg av_buffersrc_add_frame_flags(AVFilterContext *ctx, AVFra
         copy = ff_graph_frame_clone(ctx, frame);
         if (!copy)
             return AVERROR(ENOMEM);
+    }
+
+    if (unknown_layout.nb_channels) {
+        ret = av_channel_layout_copy(&copy->ch_layout, ch_layout);
+        if (ret < 0)
+            goto fail;
     }
 
     if (copy->colorspace == AVCOL_SPC_UNSPECIFIED)
@@ -297,17 +305,8 @@ int attribute_align_arg av_buffersrc_add_frame_flags(AVFilterContext *ctx, AVFra
     }
 
     ret = ff_filter_frame_keep(ctx->outputs[0], copy);
-    if (ret < 0) {
-        if (move) {
-            copy->colorspace      = colorspace;
-            copy->color_range     = color_range;
-            copy->alpha_mode      = alpha_mode;
-            copy->chroma_location = chroma_location;
-            av_frame_move_ref(frame, copy);
-        }
-        av_frame_free(&copy);
-        return ret;
-    }
+    if (ret < 0)
+        goto fail;
 
     s->last_pts           = last_pts;
     s->nb_failed_requests = 0;
@@ -329,6 +328,21 @@ int attribute_align_arg av_buffersrc_add_frame_flags(AVFilterContext *ctx, AVFra
     }
 
     return 0;
+
+fail:
+    if (move) {
+        if (unknown_layout.nb_channels) {
+            av_channel_layout_uninit(&copy->ch_layout);
+            copy->ch_layout = unknown_layout;
+        }
+        copy->colorspace      = colorspace;
+        copy->color_range     = color_range;
+        copy->alpha_mode      = alpha_mode;
+        copy->chroma_location = chroma_location;
+        av_frame_move_ref(frame, copy);
+    }
+    av_frame_free(&copy);
+    return ret;
 }
 
 int av_buffersrc_close(AVFilterContext *ctx, int64_t pts, unsigned flags)
