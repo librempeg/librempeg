@@ -40,6 +40,7 @@ extern const FFFilter ff_af_acue;
 extern const FFFilter ff_af_adeclick;
 extern const FFFilter ff_af_adeclip;
 extern const FFFilter ff_af_adecorrelate;
+extern const FFFilter ff_af_adehum;
 extern const FFFilter ff_af_adelay;
 extern const FFFilter ff_af_adenorm;
 extern const FFFilter ff_af_adequant;
