@@ -771,6 +771,11 @@ static int decode_ps(VVCParamSets *ps, AVCodecContext *c, const SliceContext *sc
     if (ret < 0)
         return ret;
 
+    if (rsps->sps_ptl_dpb_hrd_params_present_flag) {
+        c->profile = rsps->profile_tier_level.general_profile_idc;
+        c->level   = rsps->profile_tier_level.general_level_idc;
+    }
+
     if (rsps->sps_log2_ctu_size_minus5 > 2) {
         // CTU > 128 are reserved in vvc spec v3
         av_log(c, AV_LOG_ERROR, "CTU size > 128. \n");
