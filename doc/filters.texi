@@ -4583,6 +4583,11 @@ The channel layout of the output stream. If not specified, then filter will
 guess it based on the @var{out_channel} names or the number of mappings.
 Guessed layouts will not necessarily contain channels in the order of the
 mappings.
+
+@item flags
+The accepted mapping flags. Can be @var{in_empty} and/or @var{out_empty}.
+The @var{in_empty} allows unused input channels, while @var{out_empty} allows
+unused output channels. By default no mapping flags are used.
 @end table
 
 If no mapping is present, the filter will implicitly map input channels to
