@@ -110,5 +110,17 @@ int main(void)
         printf("frame %d skip %4"PRIu32" discard %4"PRIu32": %d samples\n",
                FRAME_SAMPLES, cases[i][0], cases[i][1], ret);
     }
+
+    /* skips shorter and longer than the packet before the flush */
+    for (int skip = 300; skip <= 3300; skip += 1500) {
+        int ret = decoded_samples(avcodec_find_decoder(AV_CODEC_ID_PCM_S16LE), FRAME_SAMPLES * 2,
+                                  skip, 0, 1, 1);
+        if (ret < 0) {
+            fprintf(stderr, "decoding failed: %s\n", av_err2str(ret));
+            return 1;
+        }
+        printf("frame %d after skip %4d and a flush: %d samples\n",
+               FRAME_SAMPLES, skip, ret);
+    }
     return 0;
 }
