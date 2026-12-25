@@ -45,7 +45,7 @@ OGG_COPY_TRIM_GAPS = \
         awk -F, "NR > 1 && \$$1 != end { n++ } { end = \$$1 + \$$2 } END { print \"timestamp gaps: \" (n + 0) }"
 
 OGG_COPY_TRIM_FILES = .ogg .copy.pcm .pcm
-OGG_COPY_TRIM_DEPS = OGG_MUXER OGG_DEMUXER FRAMECRC_MUXER ARESAMPLE_FILTER \
+OGG_COPY_TRIM_DEPS = OGG_MUXER OGG_DEMUXER FRAMECRC_MUXER ASF2SF_FILTER \
                      PCM_S16LE_ENCODER PCM_S16LE_MUXER FILE_PROTOCOL PIPE_PROTOCOL
 OGG_COPY_TRIM_AV_DEPS = MOV_DEMUXER MATROSKA_MUXER MATROSKA_DEMUXER H264_PARSER $(OGG_COPY_TRIM_DEPS)
 
@@ -257,7 +257,7 @@ fate-ogg-copy-trim-opus-mp4-one-offset: CLEANFILES = $(addprefix $(OGG_COPY_TRIM
 # granule and marks the last page EOS. Compare the decoded samples as well.
 OGG_COPY_TRIM_OPUS_SEGMENT = tests/data/fate/ogg-copy-trim-opus-segment
 FATE_OGG_COPY_TRIM-$(call ALLYES, SEGMENT_MUXER OGG_MUXER OGG_DEMUXER FILE_PROTOCOL \
-                               ARESAMPLE_FILTER PCM_S16LE_ENCODER PCM_S16LE_MUXER OPUS_DECODER) += fate-ogg-copy-trim-opus-segment
+                               ASF2SF_FILTER PCM_S16LE_ENCODER PCM_S16LE_MUXER OPUS_DECODER) += fate-ogg-copy-trim-opus-segment
 fate-ogg-copy-trim-opus-segment: libavformat/tests/ogg_pages$(EXESUF)
 fate-ogg-copy-trim-opus-segment: CMD = \
     ffmpeg -i $(TARGET_SAMPLES)/audiomatch/tones_opus_48000_stereo.opus -c copy -fflags +bitexact \

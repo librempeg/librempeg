@@ -84,7 +84,7 @@ fate-preroll-opus-ogg-landing-start-bounded: CMD = run libavformat/tests/seek$(E
 # Seeks to the start of an Ogg stream whose pre-skip covers its first page,
 # without and with the pre-roll.
 PREROLL_OGG_PAGES = "-f lavfi -i anullsrc=r=48000:cl=stereo:d=0.1 -auto_conversion_filters -c:a opus -strict -2 -opus_delay 2.5 -page_duration 1 -flags +bitexact"
-PREROLL_OGG_PAGES_DEPS = LAVFI_INDEV ANULLSRC_FILTER PCM_U8_DECODER ARESAMPLE_FILTER OPUS_ENCODER OGG_MUXER OGG_DEMUXER OPUS_DECODER FILE_PROTOCOL
+PREROLL_OGG_PAGES_DEPS = LAVFI_INDEV ANULLSRC_FILTER PCM_U8_DECODER ASF2SF_FILTER OPUS_ENCODER OGG_MUXER OGG_DEMUXER OPUS_DECODER FILE_PROTOCOL
 FATE_PREROLL_SEEK-$(call ALLYES, $(PREROLL_OGG_PAGES_DEPS)) += fate-preroll-opus-ogg-seek-start-pages
 fate-preroll-opus-ogg-seek-start-pages: CMD = seek_output ogg $(PREROLL_OGG_PAGES) -seekback 0 -frames 2 -duration 0
 FATE_PREROLL_SEEK-$(call ALLYES, $(PREROLL_OGG_PAGES_DEPS)) += fate-preroll-opus-ogg-seek-start-pages-bounded
@@ -174,7 +174,7 @@ fate-preroll-opus-ogg-seek-delayed-start-time: CMD = seek_output ogg $(PREROLL_O
 
 # Without stream-info probing, the earlier FLAC track has no public start time.
 PREROLL_OGG_FLAC_OPUS = "-f lavfi -i anullsrc=r=48000:cl=stereo:d=15 -itsoffset 1 -i $(TARGET_SAMPLES)/caf/opus.caf -map 0:a -map 1:a -auto_conversion_filters -c:a:0 flac -frame_size:a:0 960 -flags:a:0 +bitexact -c:a:1 copy -page_duration 20000"
-FATE_PREROLL_SEEK-$(call ALLYES, $(PREROLL_OGG_SECONDS_DEPS) LAVFI_INDEV ANULLSRC_FILTER ARESAMPLE_FILTER PCM_U8_DECODER FLAC_ENCODER FLAC_DECODER FLAC_PARSER) += fate-preroll-opus-ogg-seek-unprobed-delayed-start
+FATE_PREROLL_SEEK-$(call ALLYES, $(PREROLL_OGG_SECONDS_DEPS) LAVFI_INDEV ANULLSRC_FILTER ASF2SF_FILTER PCM_U8_DECODER FLAC_ENCODER FLAC_DECODER FLAC_PARSER) += fate-preroll-opus-ogg-seek-unprobed-delayed-start
 fate-preroll-opus-ogg-seek-unprobed-delayed-start: CMD = seek_output ogg $(PREROLL_OGG_FLAC_OPUS) -find_stream_info 0 -stream_id 1 -seekmin 47688 -seekforw 47688 -seekmax 47688 -frames 1 -duration 0
 
 # The only page of the stream outputs before the bounds.

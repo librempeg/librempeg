@@ -214,7 +214,7 @@ fate-mov-t35-cdsc-track: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -show_entries str
 fate-mov-t35-rndr-track: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -show_entries stream_group=index,id,nb_streams,type:stream_group_stream=index,id,codec_name,codec_type,codec_tag_string,extradata_size $(TARGET_SAMPLES)/mov/mov-t35-rndr-track.mp4
 
 # QuickTime FLAC uses a version 1 or 2 sound description and dfLa inside wave.
-FATE_MOV_FFMPEG_FFPROBE-$(call ENCDEC, FLAC, MOV, LAVFI_INDEV AEVALSRC_FILTER ARESAMPLE_FILTER PCM_F64$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER PCM_S16LE_ENCODER FRAMECRC_MUXER PIPE_PROTOCOL) += fate-mov-flac-stereo fate-mov-flac-multichannel fate-mov-flac-7.1
+FATE_MOV_FFMPEG_FFPROBE-$(call ENCDEC, FLAC, MOV, LAVFI_INDEV AEVALSRC_FILTER ASF2SF_FILTER PCM_F64$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER PCM_S16LE_ENCODER FRAMECRC_MUXER PIPE_PROTOCOL) += fate-mov-flac-stereo fate-mov-flac-multichannel fate-mov-flac-7.1
 fate-mov-flac-stereo: FLAC_SRC = 0.1*sin(440*2*PI*t)|0.2*sin(660*2*PI*t):s=48000
 fate-mov-flac-multichannel: FLAC_SRC = 0.1|0.2|0.3|0.4|0.5|0.6:c=FL+FR+FC+LFE+TFL+TFR:s=96000
 fate-mov-flac-7.1: FLAC_SRC = 0.1|0.2|0.3|0.4|0.5|0.6|0.7|0.8:c=7.1:s=48000
@@ -222,41 +222,41 @@ fate-mov-flac-stereo fate-mov-flac-multichannel fate-mov-flac-7.1: CMD = transco
     "-auto_conversion_filters -c:a flac -sample_fmt s16" "-c:a pcm_s16le" \
     "-show_entries stream=codec_name,codec_tag_string,sample_rate,channels,channel_layout,bits_per_raw_sample"
 
-FATE_MOV_FFMPEG_FFPROBE-$(call ENCDEC, FLAC, MP4 MOV, LAVFI_INDEV AEVALSRC_FILTER ARESAMPLE_FILTER PCM_F64$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER PCM_S16LE_ENCODER FRAMECRC_MUXER PIPE_PROTOCOL) += fate-mov-mp4-flac
+FATE_MOV_FFMPEG_FFPROBE-$(call ENCDEC, FLAC, MP4 MOV, LAVFI_INDEV AEVALSRC_FILTER ASF2SF_FILTER PCM_F64$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER PCM_S16LE_ENCODER FRAMECRC_MUXER PIPE_PROTOCOL) += fate-mov-mp4-flac
 fate-mov-mp4-flac: CMD = transcode lavfi "aevalsrc=0.1|0.2:s=48000:d=0.1" mp4 \
     "-auto_conversion_filters -c:a flac -sample_fmt s16" "-c:a pcm_s16le" \
     "-show_entries stream=codec_name,codec_tag_string,sample_rate,channels,channel_layout,bits_per_raw_sample"
 
-FATE_MOV_FFMPEG-$(call ENCDEC, FLAC, MOV, LAVFI_INDEV AEVALSRC_FILTER ARESAMPLE_FILTER PCM_F64$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER PCM_S16LE_ENCODER FRAMECRC_MUXER PIPE_PROTOCOL) += fate-mov-flac-fragmented
+FATE_MOV_FFMPEG-$(call ENCDEC, FLAC, MOV, LAVFI_INDEV AEVALSRC_FILTER ASF2SF_FILTER PCM_F64$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER PCM_S16LE_ENCODER FRAMECRC_MUXER PIPE_PROTOCOL) += fate-mov-flac-fragmented
 fate-mov-flac-fragmented: CMD = transcode lavfi "aevalsrc=0.1|0.2:s=96000:d=0.055" mov \
     "-auto_conversion_filters -c:a flac -sample_fmt s16 -frame_size 1024 -frag_duration 12500" "-c:a pcm_s16le"
 
 # Without an edit list, the end of an Opus stream is trimmed by shortening the
 # last sample, here from 960 to 168.
-FATE_MOV_FFMPEG-$(call REMUX, MP4 MOV, OPUS_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ARESAMPLE_FILTER) += fate-mov-mp4-opus-trim
+FATE_MOV_FFMPEG-$(call REMUX, MP4 MOV, OPUS_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ASF2SF_FILTER) += fate-mov-mp4-opus-trim
 fate-mov-mp4-opus-trim: CMD = transcode lavfi "anullsrc=r=48000:cl=stereo:d=0.021" mp4 "-auto_conversion_filters -c:a opus -strict -2 -use_editlist 0" "-c copy"
 
 # MOV uses a Core Audio cookie in wave instead of the MP4 dOps box.
-FATE_MOV_FFMPEG_FFPROBE-$(call REMUX, MOV MOV, OPUS_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ARESAMPLE_FILTER) += fate-mov-opus-wave
+FATE_MOV_FFMPEG_FFPROBE-$(call REMUX, MOV MOV, OPUS_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ASF2SF_FILTER) += fate-mov-opus-wave
 fate-mov-opus-wave: CMD = transcode lavfi "anullsrc=r=48000:cl=stereo:d=0.021" mov "-auto_conversion_filters -c:a opus -strict -2 -use_editlist 0" "-c copy" \
   "-show_entries stream=codec_tag_string,extradata_size:packet=duration:packet_side_data=side_data_type,discard_padding -of compact"
 
 # Decrypt and check the trim, then probe without a key and check that
 # ciphertext does not produce discard padding.
-FATE_MOV_FFMPEG_FFPROBE-$(call REMUX, MP4 MOV, OPUS_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ARESAMPLE_FILTER) += fate-mov-mp4-opus-cenc-trim
+FATE_MOV_FFMPEG_FFPROBE-$(call REMUX, MP4 MOV, OPUS_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ASF2SF_FILTER) += fate-mov-mp4-opus-cenc-trim
 fate-mov-mp4-opus-cenc-trim: CMD = transcode lavfi "anullsrc=r=48000:cl=stereo:d=0.021" mp4 "-auto_conversion_filters -c:a opus -strict -2 -use_editlist 0 -encryption_scheme cenc-aes-ctr -encryption_key 00112233445566778899aabbccddeeff -encryption_kid 00112233445566778899aabbccddeeff" "-c copy" \
   "-nofind_stream_info -show_entries packet=duration:packet_side_data=side_data_type,discard_padding -of compact" "" "-decryption_key 00112233445566778899aabbccddeeff"
 
 # Same trim for DTS, whose 512-sample last frame is shortened to 496.
-FATE_MOV_FFMPEG-$(call REMUX, MP4 MOV, DCA_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ARESAMPLE_FILTER) += fate-mov-mp4-dts-trim
+FATE_MOV_FFMPEG-$(call REMUX, MP4 MOV, DCA_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ASF2SF_FILTER) += fate-mov-mp4-dts-trim
 fate-mov-mp4-dts-trim: CMD = transcode lavfi "anullsrc=r=48000:cl=mono:d=0.021" mp4 "-auto_conversion_filters -c:a dca -strict -2 -use_editlist 0" "-c copy"
 
 # Same trim for IMA ADPCM, whose 64-sample last frame is shortened to 48.
-FATE_MOV_FFMPEG-$(call REMUX, MOV, ADPCM_IMA_QT_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ARESAMPLE_FILTER) += fate-mov-adpcm-ima-qt-trim
+FATE_MOV_FFMPEG-$(call REMUX, MOV, ADPCM_IMA_QT_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ASF2SF_FILTER) += fate-mov-adpcm-ima-qt-trim
 fate-mov-adpcm-ima-qt-trim: CMD = transcode lavfi "anullsrc=r=48000:cl=mono:d=0.021" mov "-auto_conversion_filters -c:a adpcm_ima_qt -use_editlist 0" "-c copy"
 
 # Same trim for Vorbis, whose last 1024-sample packet is shortened to 1008.
-FATE_MOV_FFMPEG-$(call REMUX, MP4 MOV, VORBIS_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ARESAMPLE_FILTER) += fate-mov-mp4-vorbis-trim
+FATE_MOV_FFMPEG-$(call REMUX, MP4 MOV, VORBIS_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ASF2SF_FILTER) += fate-mov-mp4-vorbis-trim
 fate-mov-mp4-vorbis-trim: CMD = transcode lavfi "anullsrc=r=48000:cl=stereo:d=0.021" mp4 "-auto_conversion_filters -c:a vorbis -strict -2 -use_editlist 0" "-c copy"
 
 # Opus on a 1 kHz track clock: a full 120-sample last packet rounds to 2 ticks
@@ -622,7 +622,7 @@ FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call ALLYES, FILE_PROTOCOL MOV_DEMUXER MOV_MUX
 fate-mov-opus-copy-tag: CLEANFILES = tests/data/fate/mov-opus-copy-tag.mov tests/data/fate/mov-opus-copy-tag.mp4
 fate-mov-opus-copy-tag: CMD = $(call MOV_COPY_TAG,$(TARGET_SAMPLES)/mov/opus-timescale1000-full.mp4,tests/data/fate/mov-opus-copy-tag)
 
-FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, FILE_PROTOCOL MOV_DEMUXER MOV_MUXER MP4_MUXER FLAC_ENCODER LAVFI_INDEV ANULLSRC_FILTER PCM_U8_DECODER ARESAMPLE_FILTER) += fate-mov-flac-copy-tag
+FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, FILE_PROTOCOL MOV_DEMUXER MOV_MUXER MP4_MUXER FLAC_ENCODER LAVFI_INDEV ANULLSRC_FILTER PCM_U8_DECODER ASF2SF_FILTER) += fate-mov-flac-copy-tag
 fate-mov-flac-copy-tag: CLEANFILES = tests/data/fate/mov-flac-copy-tag-in.mp4 tests/data/fate/mov-flac-copy-tag.mov tests/data/fate/mov-flac-copy-tag.mp4
 fate-mov-flac-copy-tag: CMD = \
     ffmpeg -f lavfi -i anullsrc=r=48000:cl=stereo:d=0.1 -auto_conversion_filters -c:a flac -sample_fmt s16 -y $(TARGET_PATH)/tests/data/fate/mov-flac-copy-tag-in.mp4 && \
@@ -1081,7 +1081,7 @@ fate-mov-metadata-lang-mov: CMD = transcode lavfi color=c=black:s=32x32:r=1 mov 
 tests/data/mov-long-chapters.ffmeta: TAG = COPY
 tests/data/mov-long-chapters.ffmeta: $(SRC_PATH)/tests/mov-long-chapters.ffmeta | tests/data
 	$(M)cp $< $@
-FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call ALLYES, SINE_FILTER ARESAMPLE_FILTER AAC_ENCODER MJPEG_DECODER FFMETADATA_DEMUXER IPOD_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-mov-cover-long-chapters
+FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call ALLYES, SINE_FILTER ASF2SF_FILTER AAC_ENCODER MJPEG_DECODER FFMETADATA_DEMUXER IPOD_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-mov-cover-long-chapters
 fate-mov-cover-long-chapters: tests/data/mov-long-chapters.ffmeta
 fate-mov-cover-long-chapters: CMD = run_with_temp "$(FFMPEG) -nostdin -v error -filter_complex sine=r=22050:d=0.1[a] \
   -f ffmetadata -i $(TARGET_PATH)/tests/data/mov-long-chapters.ffmeta -i $(TARGET_SAMPLES)/cover_art/Owner-iTunes_9.0.3.15.m4a \

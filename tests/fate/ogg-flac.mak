@@ -51,7 +51,7 @@ fate-ogg-flac-chained-bps-frame-threads: THREAD_TYPE = frame
 # A packet spanning pages next to a sparse stream whose page ends later:
 # the pages of each logical stream keep their packet order.
 OGG_FLAC_PAGE_ORDER = tests/data/fate/ogg-flac-page-order.ogg
-FATE_OGG_FLAC_CHAIN-$(call ENCMUX, FLAC, OGG, LAVFI_INDEV ANOISESRC_FILTER SINE_FILTER AFORMAT_FILTER ARESAMPLE_FILTER PCM_S16LE_DECODER FILE_PROTOCOL) += fate-ogg-flac-page-order
+FATE_OGG_FLAC_CHAIN-$(call ENCMUX, FLAC, OGG, LAVFI_INDEV ANOISESRC_FILTER SINE_FILTER AFORMAT_FILTER ASF2SF_FILTER PCM_S16LE_DECODER FILE_PROTOCOL) += fate-ogg-flac-page-order
 fate-ogg-flac-page-order: libavformat/tests/ogg_pages$(EXESUF)
 fate-ogg-flac-page-order: CMD = \
     ffmpeg -f lavfi -i anoisesrc=r=48000:seed=1,aformat=s16:channel_layouts=7.1 -f lavfi -i sine=r=8000 \
@@ -61,13 +61,13 @@ fate-ogg-flac-page-order: CMD = \
 fate-ogg-flac-page-order: CLEANFILES = $(OGG_FLAC_PAGE_ORDER)
 
 # A seek to the first frame on the second of three audio pages.
-FATE_OGG_FLAC_SEEK-$(call FILTERDEMDECENCMUX, ANULLSRC ARESAMPLE, OGG, FLAC PCM_U8, FLAC, OGG, LAVFI_INDEV FLAC_PARSER) += fate-ogg-flac-seek-second-page
+FATE_OGG_FLAC_SEEK-$(call FILTERDEMDECENCMUX, ANULLSRC ASF2SF, OGG, FLAC PCM_U8, FLAC, OGG, LAVFI_INDEV FLAC_PARSER) += fate-ogg-flac-seek-second-page
 fate-ogg-flac-seek-second-page: libavformat/tests/seek$(EXESUF)
 fate-ogg-flac-seek-second-page: CMD = seek_output ogg "-f lavfi -i anullsrc=r=48000:cl=stereo:d=0.6 -auto_conversion_filters -c:a flac -frame_size 1024 -flags +bitexact -page_duration 200000" \
     -readfirst 32 -stream_id 0 -seekmin 10240 -seekforw 10240 -seekmax 10240 -frames 1 -duration 0
 
 # A nonzero granule origin puts frame numbers and Ogg timestamps on different timelines.
-FATE_OGG_FLAC_SEEK-$(call FILTERDEMDECENCMUX, ANULLSRC ARESAMPLE, OGG, FLAC PCM_U8, FLAC, OGG, LAVFI_INDEV FLAC_PARSER) += fate-ogg-flac-seek-shifted-page
+FATE_OGG_FLAC_SEEK-$(call FILTERDEMDECENCMUX, ANULLSRC ASF2SF, OGG, FLAC PCM_U8, FLAC, OGG, LAVFI_INDEV FLAC_PARSER) += fate-ogg-flac-seek-shifted-page
 fate-ogg-flac-seek-shifted-page: libavformat/tests/seek$(EXESUF)
 fate-ogg-flac-seek-shifted-page: CMD = seek_output ogg "-itsoffset 1 -f lavfi -i anullsrc=r=48000:cl=stereo:d=0.6 -copyts -auto_conversion_filters -c:a flac -frame_size 1024 -flags +bitexact -page_duration 200000" \
     -readfirst 32 -stream_id 0 -seekmin 58240 -seekforw 58240 -seekmax 58240 -frames 1 -duration 0

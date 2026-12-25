@@ -29,7 +29,7 @@ fate-alac: $(FATE_ALAC-yes)
 # encoded bitstream as well as the decoded PCM: a round trip alone also passes
 # when the encoder and decoder both clamp the Rice history incorrectly.
 ALAC_RICE_DEPS = LAVFI_INDEV AEVALSRC_FILTER ATRIM_FILTER AFORMAT_FILTER \
-                 ARESAMPLE_FILTER FRAMECRC_MUXER PIPE_PROTOCOL
+                 ASF2SF_FILTER FRAMECRC_MUXER PIPE_PROTOCOL
 ALAC_RICE_ENDIAN = $(if $(HAVE_BIGENDIAN),BE,LE)
 FATE_ALAC_RICE-$(call ENCDEC, ALAC, MOV, $(ALAC_RICE_DEPS) PCM_S16$(ALAC_RICE_ENDIAN)_DECODER \
                                         PCM_S16LE_ENCODER) += fate-alac-rice-history-16

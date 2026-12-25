@@ -225,7 +225,7 @@ static int activate(AVFilterContext *ctx)
             ff_filter_set_ready(ctx, 10);
             return 0;
         }
-        return ff_filter_frame(ctx->outputs[s->current_point], frame);
+        ret = ff_filter_frame(ctx->outputs[s->current_point], frame);
     }
 
     if (ret < 0) {

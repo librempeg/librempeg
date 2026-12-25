@@ -69,7 +69,7 @@ fate-caf-flac: CMD = \
     probe -nofind_stream_info -show_entries stream=codec_name,codec_tag_string,duration_ts,nb_frames,bits_per_raw_sample,extradata_size -of compact $(TARGET_PATH)/$(CAF_TEST_FILE)-copy.caf
 
 # The final ALAC packet codes 3584 samples and already omits the 512 unused slots.
-FATE_CAF_LOCAL-$(call ENCDEC, ALAC, CAF, WAV_DEMUXER PCM_S16LE_DECODER ARESAMPLE_FILTER) += fate-caf-alac-short-block
+FATE_CAF_LOCAL-$(call ENCDEC, ALAC, CAF, WAV_DEMUXER PCM_S16LE_DECODER ASF2SF_FILTER) += fate-caf-alac-short-block
 fate-caf-alac-short-block: tests/data/asynth-48000-1.wav
 fate-caf-alac-short-block: CLEANFILES = $(CAF_TEST_FILE).caf
 fate-caf-alac-short-block: CMD = \
@@ -78,7 +78,7 @@ fate-caf-alac-short-block: CMD = \
 
 # Shorten the last block from 4512 to 4501 samples, then give it a full
 # 4608-sample slot in stts. Only 11 of the 107 remainder frames are coded.
-FATE_CAF_LOCAL-$(call ENCDEC, FLAC, CAF, MOV_MUXER MOV_DEMUXER LAVFI_INDEV ANULLSRC_FILTER PCM_U8_DECODER ARESAMPLE_FILTER SETTS_BSF) += fate-caf-flac-edit
+FATE_CAF_LOCAL-$(call ENCDEC, FLAC, CAF, MOV_MUXER MOV_DEMUXER LAVFI_INDEV ANULLSRC_FILTER PCM_U8_DECODER ASF2SF_FILTER SETTS_BSF) += fate-caf-flac-edit
 fate-caf-flac-edit: CLEANFILES = $(CAF_TEST_FILE)-short.mov $(CAF_TEST_FILE).mov $(CAF_TEST_FILE).caf
 fate-caf-flac-edit: CMD = \
     ffmpeg -f lavfi -i anullsrc=r=48000:cl=7.1:d=0.19 -auto_conversion_filters -c:a flac -frame_size 4608 \
@@ -92,8 +92,8 @@ fate-caf-flac-edit: CMD = \
 
 # The codec configuration supplies the depth when copying without probing.
 # Check mFormatFlags in desc directly, as the decoder can infer the depth.
-FATE_CAF_LOCAL-$(call ENCDEC, FLAC, CAF, MOV_MUXER MOV_DEMUXER WAV_DEMUXER PCM_S16LE_DECODER PCM_S24LE_ENCODER ARESAMPLE_FILTER VOLUME_FILTER CRC_MUXER PIPE_PROTOCOL) += fate-caf-flac-mov-depth
-FATE_CAF_LOCAL-$(call ENCDEC, ALAC, CAF, MP4_MUXER MOV_DEMUXER WAV_DEMUXER PCM_S16LE_DECODER PCM_S24LE_ENCODER ARESAMPLE_FILTER VOLUME_FILTER CRC_MUXER PIPE_PROTOCOL) += fate-caf-alac-mp4-depth
+FATE_CAF_LOCAL-$(call ENCDEC, FLAC, CAF, MOV_MUXER MOV_DEMUXER WAV_DEMUXER PCM_S16LE_DECODER PCM_S24LE_ENCODER ASF2SF_FILTER VOLUME_FILTER CRC_MUXER PIPE_PROTOCOL) += fate-caf-flac-mov-depth
+FATE_CAF_LOCAL-$(call ENCDEC, ALAC, CAF, MP4_MUXER MOV_DEMUXER WAV_DEMUXER PCM_S16LE_DECODER PCM_S24LE_ENCODER ASF2SF_FILTER VOLUME_FILTER CRC_MUXER PIPE_PROTOCOL) += fate-caf-alac-mp4-depth
 CAF_DEPTH_TESTS = fate-caf-flac-mov-depth fate-caf-alac-mp4-depth
 # Multiplication by 255/256 puts signal in the low byte of the 24-bit samples.
 CAF_24BIT_OPTIONS = -auto_conversion_filters -af volume=255/256:precision=double -bits_per_raw_sample 24
