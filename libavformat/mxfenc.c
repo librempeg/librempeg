@@ -129,6 +129,7 @@ typedef struct MXFStreamContext {
     enum MXFMetadataSetType sub_descriptor;
     const UID *picture_descriptor_key;
     int cid;                 ///< compression id, used by dnxhd
+    uint8_t avc_intra_header[512]; ///< access unit delimiter, SPS and PPS of the first AVC-Intra frame
     int color_warned;        ///< unsupported color properties have been reported
     /* color properties found in the essence bitstream, unspecified if absent */
     enum AVColorPrimaries color_primaries;
@@ -2675,6 +2676,26 @@ static const struct {
     {{ 0x06,0x0E,0x2B,0x34,0x04,0x01,0x01,0x0d,0x04,0x01,0x02,0x02,0x01,0x32,0x50,0x01 },      0,  44, 0, -1 }, // AVC CAVLC 444
 };
 
+// RP 2027 allows SPS and PPS in the first frame only, the later frames are then
+// 512 bytes smaller. Repeat them to keep a constant frame size.
+static int mxf_repeat_avc_intra_header(MXFStreamContext *sc, AVPacket *pkt)
+{
+    const int size = sizeof(sc->avc_intra_header);
+    int ret;
+
+    if (pkt->size != sc->frame_size - size || AV_RB32(sc->avc_intra_header) != 1 ||
+        AV_RB32(pkt->data) != 1 || (pkt->data[4] & 0x1f) != H264_NAL_AUD)
+        return 0;
+
+    ret = av_grow_packet(pkt, size);
+    if (ret < 0)
+        return ret;
+    memmove(pkt->data + size, pkt->data, pkt->size - size);
+    memcpy(pkt->data, sc->avc_intra_header, size);
+    memset(pkt->data + size, 0, 6); // the header has the access unit delimiter
+    return 0;
+}
+
 static int mxf_parse_h264_frame(AVFormatContext *s, AVStream *st,
                                 AVPacket *pkt, MXFIndexEntry *e)
 {
@@ -2688,7 +2709,7 @@ static int mxf_parse_h264_frame(AVFormatContext *s, AVStream *st,
     const UID *codec_ul = NULL;
     uint32_t state = -1;
     int extra_size = 512; // support AVC Intra files without SPS/PPS header
-    int i, frame_size, slice_type, has_sps = 0, intra_only = 0, avc_intra = 0, ret;
+    int i, frame_size, slice_type, has_sps = 0, has_pps = 0, intra_only = 0, avc_intra = 0, ret;
 
     for (;;) {
         buf = avpriv_find_start_code(buf, buf_end, &state);
@@ -2732,6 +2753,7 @@ static int mxf_parse_h264_frame(AVFormatContext *s, AVStream *st,
             if (e->flags & 0x40) { // sequence header present
                 e->flags |= 0x80; // random access
                 extra_size = 0;
+                has_pps = buf - pkt->data < sizeof(sc->avc_intra_header);
             }
             break;
         case H264_NAL_IDR_SLICE:
@@ -2774,6 +2796,8 @@ static int mxf_parse_h264_frame(AVFormatContext *s, AVStream *st,
             avc_intra = 1;
             mxf->cbr_index = 1;
             sc->frame_size = pkt->size;
+            if (has_pps)
+                memcpy(sc->avc_intra_header, pkt->data, sizeof(sc->avc_intra_header));
             if (sc->interlaced)
                 sc->field_dominance = 1; // top field first is mandatory for AVC Intra
             break;
@@ -3668,6 +3692,8 @@ static int mxf_write_packet(AVFormatContext *s, AVPacket *pkt)
             return -1;
         }
     } else if (st->codecpar->codec_id == AV_CODEC_ID_H264) {
+        if ((err = mxf_repeat_avc_intra_header(sc, pkt)) < 0)
+            return err;
         if (!mxf_parse_h264_frame(s, st, pkt, &ie)) {
             av_log(s, AV_LOG_ERROR, "could not get h264 profile\n");
             return -1;
