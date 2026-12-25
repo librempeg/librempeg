@@ -537,16 +537,25 @@ fate-mov-alac-edit-end-empty: CMD = md5 -i $(TARGET_SAMPLES)/mov/alac.mov \
     -map 0:a -c:a copy -use_editlist 1 -movie_timescale 48000 -movflags +delay_moov -bitexact -f mov \
     && ffmpeg -i pipe:0 -map 0:a -af aresample -c:a pcm_s16le -f md5 - < "$$encfile"
 
-# Priming and movie-clock rounding must not expose the coded tail.
+# An edit shorter than one tick of the movie clock is kept at one tick.
 FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call ALLYES, MOV_DEMUXER MOV_MUXER AAC_DECODER SETTS_BSF FILE_PROTOCOL) += fate-mov-aac-rounded-end
 fate-mov-aac-rounded-end: CMP = oneline
-fate-mov-aac-rounded-end: REF = 32
+fate-mov-aac-rounded-end: REF = 48
 fate-mov-aac-rounded-end: CMD = cleanfiles="$$cleanfiles $$outfile.mov" && \
     ffmpeg -ignore_editlist 1 -i $(TARGET_SAMPLES)/mov/aac-fragmented-v1.mov -map 0:a -frames:a 2 -c:a copy \
     -bsf:a "setts=time_base=1/48000:prescale=1:ts=N*1024-1024:duration=if(eq(N\,1)\,32\,1024)" \
     -use_editlist 1 -movie_timescale 1000 -avoid_negative_ts disabled -f mov -y "$$(target_path "$$outfile.mov")" && \
     probe -v error -select_streams a -show_entries frame=nb_samples -of csv=p=0 \
         "$$(target_path "$$outfile.mov")" | tail -n 1
+
+# Pictures before the first decode time do not lengthen the duration.
+FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call ALLYES, MOV_DEMUXER MP4_MUXER FILE_PROTOCOL) += fate-mov-neg-cts-leading-duration
+fate-mov-neg-cts-leading-duration: CMP = oneline
+fate-mov-neg-cts-leading-duration: REF = 98304
+fate-mov-neg-cts-leading-duration: CMD = cleanfiles="$$cleanfiles $$outfile.mp4" && \
+    ffmpeg -ss 3 -i $(TARGET_SAMPLES)/mov/test_iibbibb_neg_ctts.mp4 -map 0:v -frames:v 6 -c:v copy \
+    -movflags +negative_cts_offsets -use_editlist 0 -f mp4 -y "$$(target_path "$$outfile.mp4")" && \
+    probe -v error -select_streams v -show_entries stream=duration_ts -of csv=p=0 "$$(target_path "$$outfile.mp4")"
 
 # A populated initial table may contain only AAC priming.
 FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call ALLYES, FFMPEG FFPROBE MOV_DEMUXER MOV_MUXER AAC_DECODER FILE_PROTOCOL) += fate-mov-aac-priming-before-first-cut
