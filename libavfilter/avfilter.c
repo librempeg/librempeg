@@ -1413,6 +1413,13 @@ static int filter_activate_default(AVFilterContext *filter)
             return request_frame_to_filter(filter->outputs[i]);
         }
     }
+    for (i = 0; i < filter->nb_inputs; i++) {
+        FilterLinkInternal * const li = ff_link_internal(filter->inputs[i]);
+        if (!filter->nb_outputs && !li->status_out) {
+            ff_inlink_request_frame(filter->inputs[i]);
+            return 0;
+        }
+    }
     return FFERROR_NOT_READY;
 }
 
