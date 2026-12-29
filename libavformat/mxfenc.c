@@ -52,7 +52,9 @@
 #include "libavutil/mastering_display_metadata.h"
 #include "libavutil/pixdesc.h"
 #include "libavutil/time_internal.h"
+#include "libavcodec/avcodec.h"
 #include "libavcodec/defs.h"
+#include "libavcodec/dv.h"
 #include "libavcodec/bytestream.h"
 #include "libavcodec/golomb.h"
 #include "libavcodec/h264.h"
@@ -62,6 +64,7 @@
 #include "libavcodec/startcode.h"
 #include "avformat.h"
 #include "avio_internal.h"
+#include "dv.h"
 #include "internal.h"
 #include "avc.h"
 #include "nal.h"
@@ -98,6 +101,8 @@ typedef struct j2k_info_t {
     uint32_t j2k_yt0siz;     ///< j2k vertical offset from the origin of the reference grid to the left side of the first tile (YT0siz)
     uint16_t j2k_csiz;       ///< number of coded components (Csiz)
     uint8_t  j2k_comp_desc[12]; ///< j2k components descriptor (Ssiz(i), XRsiz(i), YRsiz(i))
+    uint8_t  picture_component_depth; ///< coded depth for directly represented components
+    uint8_t  layout[16];              ///< J2CLayout of directly represented components
 } j2k_info_t;
 
 typedef struct MXFStreamContext {
@@ -109,7 +114,7 @@ typedef struct MXFStreamContext {
     UID clip_container_ul;   ///< clip wrapping essence container ul, used by OPAtom
     int order;               ///< interleaving order if dts are equal
     int interlaced;          ///< whether picture is interlaced
-    int field_dominance;     ///< first field in temporal order, 1 or 2
+    int field_dominance;     ///< MXF number of the field displayed first, or 0 if unknown
     int display_f2_offset;   ///< DisplayF2Offset, 0 or -1
     int signal_standard;
     int temporal_reordering;
@@ -471,7 +476,7 @@ static const MXFLocalTagPair mxf_local_tag_batch[] = {
     { 0x8409, {0x06,0x0e,0x2b,0x34,0x01,0x01,0x01,0x0a,0x04,0x01,0x06,0x03,0x09,0x00,0x00,0x00}}, /* YT0siz: Vertical offset from the origin of the reference grid to the left side of the first tile */
     { 0x840A, {0x06,0x0e,0x2b,0x34,0x01,0x01,0x01,0x0a,0x04,0x01,0x06,0x03,0x0A,0x00,0x00,0x00}}, /* Csiz: The number of components in the picture */
     { 0x840B, {0x06,0x0e,0x2b,0x34,0x01,0x01,0x01,0x0a,0x04,0x01,0x06,0x03,0x0B,0x00,0x00,0x00}}, /* Ssizi, XRSizi, YRSizi: Array of picture components where each component comprises 3 bytes named Ssizi, XRSizi, YRSizi.  The array of 3-byte groups is preceded by the array header comprising a 4-byte value of the number of components followed by a 4-byte value of 3. */
-    { 0x840C, {0x06,0x0e,0x2b,0x34,0x01,0x01,0x01,0x0a,0x04,0x01,0x06,0x03,0x0E,0x00,0x00,0x00}}, /* The nature and order of the image components in the compressed domain as carried in the J2C codestream. */
+    { 0x840C, {0x06,0x0e,0x2b,0x34,0x01,0x01,0x01,0x0e,0x04,0x01,0x06,0x03,0x0E,0x00,0x00,0x00}}, /* The nature and order of the image components in the compressed domain as carried in the J2C codestream. */
 };
 
 #define MXF_NUM_TAGS FF_ARRAY_ELEMS(mxf_local_tag_batch)
@@ -1303,7 +1308,7 @@ static int64_t mxf_write_generic_picture_desc(AVFormatContext *s, AVStream *st)
     int stored_height = st->codecpar->height;
     int display_width;
     int display_height;
-    int f1, f2;
+    int f1, f2, prog_f1;
     const MXFCodecUL *color_primaries_ul;
     const MXFCodecUL *color_trc_ul;
     const MXFCodecUL *color_space_ul;
@@ -1404,10 +1409,11 @@ static int64_t mxf_write_generic_picture_desc(AVFormatContext *s, AVStream *st)
     mxf_write_local_tag(s, 4, 0x3209);
     avio_wb32(pb, display_width);
 
-    if (st->codecpar->height == 608) // PAL + VBI
+    // VBI rasters are 720 wide, SMPTE 386M, progressive per RP 202 Table 1
+    if (st->codecpar->width == 720 && st->codecpar->height == 608) // PAL + VBI
         display_height = 576;
-    else if (st->codecpar->height == 512)  // NTSC + VBI
-        display_height = 486;
+    else if (st->codecpar->width == 720 && st->codecpar->height == 512) // NTSC + VBI
+        display_height = sc->interlaced ? 486 : 480;
     else
         display_height = st->codecpar->height;
 
@@ -1429,15 +1435,23 @@ static int64_t mxf_write_generic_picture_desc(AVFormatContext *s, AVStream *st)
         avio_wb32(pb, sc->display_f2_offset);
     }
 
+    if (sc->sub_descriptor == JPEG2000SubDescriptor &&
+        sc->j2k_info.picture_component_depth)
+        component_depth = sc->j2k_info.picture_component_depth;
+
     if (sc->picture_descriptor_key == &mxf_rgba_descriptor_key) {
         uint8_t rgb_layout[16] = {
             'R', component_depth,
             'G', component_depth,
             'B', component_depth,
         };
+
         // pixel layout
         mxf_write_local_tag(s, 16, 0x3401);
-        avio_write(pb, rgb_layout, 16);
+        if (sc->sub_descriptor == JPEG2000SubDescriptor && sc->j2k_info.layout[0])
+            avio_write(pb, sc->j2k_info.layout, 16);
+        else
+            avio_write(pb, rgb_layout, 16);
 
         /* unknown DNxHD range is not assumed to be full range */
         if (!(pix_desc->flags & AV_PIX_FMT_FLAG_FLOAT) &&
@@ -1518,20 +1532,32 @@ static int64_t mxf_write_generic_picture_desc(AVFormatContext *s, AVStream *st)
     mxf_write_local_tag(s, 1, 0x320C);
     avio_w8(pb, sc->interlaced);
 
-    // video line map
-    switch (st->codecpar->height) {
-    case  576: f1 = 23; f2 = st->codecpar->codec_id == AV_CODEC_ID_DVVIDEO ? 335 : 336; break;
-    case  608: f1 =  7; f2 = 320; break;
-    case  480: f1 = 20; f2 = st->codecpar->codec_id == AV_CODEC_ID_DVVIDEO ? 285 : 283; break;
-    case  512: f1 =  7; f2 = 270; break;
-    case  720: f1 = 26; f2 =   0; break; // progressive
-    case 1080: f1 = 21; f2 = 584; break;
-    default:   f1 =  0; f2 =   0; break;
+    // video line map of the standard widths, RP 202 Table 1 (interlaced f1/f2,
+    // progressive prog_f1) and its 480/576 704 crop (6.2), DV per SMPTE 314M Table 20
+    // and SMPTE 370M, 486 lines per RP 187 Table 2
+    f1 = f2 = prog_f1 = 0;
+    if (st->codecpar->width == 720 ||
+        (st->codecpar->width == 704 && (st->codecpar->height == 480 || st->codecpar->height == 576))) {
+        int dv = st->codecpar->codec_id == AV_CODEC_ID_DVVIDEO;
+        switch (st->codecpar->height) {
+        case 576: f1 = 23; f2 = dv ? 335 : 336; prog_f1 = 45; break;
+        case 608: f1 =  7; f2 = 320;            prog_f1 = 13; break;
+        case 480: f1 = 23; f2 = dv ? 285 : 286; prog_f1 = 45; break;
+        case 486: f1 = 21; f2 = 283; break;
+        case 512: f1 =  7; f2 = 270;            prog_f1 = 13; break;
+        }
+    } else if (st->codecpar->height == 720 &&
+               (st->codecpar->width == 1280 || st->codecpar->width == 960)) {
+        prog_f1 = 26; // RP 202 has no 720 interlaced, unknown map
+    } else if (st->codecpar->height == 1080 &&
+               (st->codecpar->width == 1920 || st->codecpar->width == 1440 ||
+                st->codecpar->width == 1280)) {
+        f1 = 21; f2 = 584; prog_f1 = 42;
     }
 
-    if (!sc->interlaced && f2) {
-        f2  = 0;
-        f1 *= 2;
+    if (!sc->interlaced) {
+        f1 = prog_f1;
+        f2 = 0;
     }
 
     // ST 377-1 F.4.1 uses 0/0 for an unknown Aspect Ratio.
@@ -1702,6 +1728,10 @@ static int mxf_write_jpeg2000_subdesc(AVFormatContext *s, AVStream *st)
     avio_wb32(pb, ncomponents);
     avio_wb32(pb, 3);
     avio_write(pb, sc->j2k_info.j2k_comp_desc, 3 * ncomponents);
+    if (sc->j2k_info.layout[0]) {
+        mxf_write_local_tag(s, 16, 0x840C);
+        avio_write(pb, sc->j2k_info.layout, 16);
+    }
 
     mxf_update_klv_size(pb, pos);
     return 0;
@@ -2686,20 +2716,36 @@ static int mxf_parse_dv_frame(AVFormatContext *s, AVStream *st, AVPacket *pkt)
 
     apt      = pkt->data[4] & 0x7;
     vs_pack  = pkt->data + 80*5 + 48;
-    vsc_pack = pkt->data + 80*5 + 53;
+    vsc_pack = pkt->data + ff_dv_video_control_offset(0);
     stype    = vs_pack[3] & 0x1f;
     pal      = (vs_pack[3] >> 5) & 0x1;
 
-    if ((vsc_pack[2] & 0x07) == 0x02) {
+    /* Each DIF channel has an even sequence count, so the slot pattern
+     * repeats across channels. */
+    for (int i = 1; vsc_pack[0] != DV_VIDEO_CONTROL; i++) {
+        int offset = ff_dv_video_control_offset(i);
+
+        if (offset > FFMIN(pkt->size, DV_MAX_FRAME_SIZE) - 5)
+            break;
+        if (pkt->data[offset] == DV_VIDEO_CONTROL)
+            vsc_pack = pkt->data + offset;
+    }
+
+    if (vsc_pack[0] == DV_VIDEO_CONTROL && ff_dv_is_16_9(apt, vsc_pack)) {
         sc->aspect_ratio = (AVRational){ 16, 9 };
     } else {
         sc->aspect_ratio = (AVRational){ 4, 3 };
     }
 
-    sc->interlaced = (vsc_pack[3] >> 4) & 0x01;
-    // TODO: fix dv encoder to set proper FF/FS value in VSC pack
-    // and set field dominance accordingly
-    // av_log(s, AV_LOG_DEBUG, "DV vsc pack ff/ss = %x\n", vsc_pack[2] >> 6);
+    // For 1080-line DV, this VAUX bit is reserved (ST 370, Table 15).
+    if (stype == 0x14)
+        sc->interlaced = st->codecpar->field_order != AV_FIELD_PROGRESSIVE;
+    else
+        sc->interlaced = (vsc_pack[3] >> 4) & 0x01;
+    // With FF set, FS identifies which of the two fields is output first.
+    if (sc->interlaced && vsc_pack[0] == DV_VIDEO_CONTROL && (vsc_pack[3] & 0x80) &&
+        (st->codecpar->height == 480 || st->codecpar->height == 576 || st->codecpar->height == 1080))
+        sc->field_dominance = 2 - !!(vsc_pack[3] & 0x40);
 
     switch (stype) {
     case 0x18: // DV100 720p
@@ -2764,6 +2810,33 @@ static const struct {
     {{ 0x06,0x0E,0x2B,0x34,0x04,0x01,0x01,0x0d,0x04,0x01,0x02,0x02,0x01,0x32,0x40,0x01 },      0, 244, 0,  1 }, // AVC High 444 Intra
     {{ 0x06,0x0E,0x2B,0x34,0x04,0x01,0x01,0x0d,0x04,0x01,0x02,0x02,0x01,0x32,0x50,0x01 },      0,  44, 0, -1 }, // AVC CAVLC 444
 };
+
+static enum AVFieldOrder mxf_h264_field_order(const AVPacket *pkt)
+{
+    AVCodecParserContext *parser = av_parser_init(AV_CODEC_ID_H264);
+    AVCodecContext *avctx;
+    uint8_t *data;
+    enum AVFieldOrder order = AV_FIELD_UNKNOWN;
+    int size;
+
+    if (!parser)
+        return order;
+
+    avctx = avcodec_alloc_context3(NULL);
+    if (avctx) {
+        avctx->codec_id = AV_CODEC_ID_H264;
+        parser->flags |= PARSER_FLAG_COMPLETE_FRAMES;
+        av_parser_parse2(parser, avctx, &data, &size, pkt->data, pkt->size,
+                         AV_NOPTS_VALUE, AV_NOPTS_VALUE, -1);
+
+        // A single coded field does not establish display order.
+        if (parser->picture_structure == AV_PICTURE_STRUCTURE_FRAME)
+            order = parser->field_order;
+    }
+    av_parser_close(parser);
+    avcodec_free_context(&avctx);
+    return order;
+}
 
 // The frame size alone also matches other streams, so check the Class 200
 // parameters and stream structure of RP 2027.
@@ -2928,10 +3001,26 @@ static int mxf_parse_h264_frame(AVFormatContext *s, AVStream *st,
 
     sc->codec_ul = codec_ul;
 
-    if (avc_intra)
+    if (avc_intra) {
         sc->picture_descriptor_key = &mxf_mpegvideo_descriptor_key;
-     else
+    } else {
         sc->sub_descriptor = AVCSubDescriptor;
+        if (sc->interlaced) {
+            switch (mxf_h264_field_order(pkt)) {
+            case AV_FIELD_TT:
+            case AV_FIELD_BT:
+                sc->field_dominance = 1;
+                break;
+            case AV_FIELD_BB:
+            case AV_FIELD_TB:
+                sc->field_dominance = 2;
+                break;
+            case AV_FIELD_PROGRESSIVE:
+            case AV_FIELD_UNKNOWN:
+                break;
+            }
+        }
+    }
 
     return 1;
 }
@@ -3006,32 +3095,6 @@ static int mxf_parse_ffv1_frame(AVFormatContext *s, AVStream *st, AVPacket *pkt)
     return 1;
 }
 
-/* Position the reader within the first Contiguous Codestream box (T.800, I.5.4). */
-static int mxf_jp2_find_codestream(GetByteContext *g)
-{
-    while (bytestream2_get_bytes_left(g) >= 8) {
-        unsigned int remaining = bytestream2_get_bytes_left(g);
-        uint64_t size = bytestream2_get_be32u(g);
-        uint32_t type = bytestream2_get_be32u(g);
-        unsigned int header_size = 8;
-
-        if (size == 1) {
-            size = bytestream2_get_be64(g);
-            header_size = 16;
-        } else if (!size) {
-            size = remaining;
-        }
-        if (size < header_size || size > remaining)
-            return AVERROR_INVALIDDATA;
-        if (type == MKBETAG('j', 'p', '2', 'c')) {
-            bytestream2_init(g, g->buffer, size - header_size);
-            return 0;
-        }
-        bytestream2_skipu(g, size - header_size);
-    }
-    return AVERROR_INVALIDDATA;
-}
-
 static int mxf_parse_jpeg2000_frame(AVFormatContext *s, AVStream *st, AVPacket *pkt)
 {
     MXFContext *mxf = s->priv_data;
@@ -3039,28 +3102,14 @@ static int mxf_parse_jpeg2000_frame(AVFormatContext *s, AVStream *st, AVPacket *
     const AVPixFmtDescriptor *pix_desc = av_pix_fmt_desc_get(st->codecpar->format);
     GetByteContext g;
     unsigned int j2k_ncomponents;
-    int is_jp2;
 
-    if (mxf->header_written)
-        return 1;
-
-    bytestream2_init(&g,pkt->data,pkt->size);
-
-    is_jp2 = bytestream2_peek_be64(&g) == 0x0000000c6a502020;
-    if (is_jp2) {
-        if (mxf_jp2_find_codestream(&g) < 0) {
-            av_log(s, AV_LOG_ERROR, "Could not locate JPEG 2000 codestream box\n");
-            return AVERROR_INVALIDDATA;
-        }
-    } else {
-        while (bytestream2_get_bytes_left(&g) >= 3 && bytestream2_peek_be16(&g) != JPEG2000_SOC)
-            bytestream2_skip(&g, 1);
-    }
-
+    bytestream2_init(&g, pkt->data, pkt->size);
     if (bytestream2_get_be16(&g) != JPEG2000_SOC) {
-        av_log(s, AV_LOG_ERROR, "Mandatory SOC marker is not present\n");
+        av_log(s, AV_LOG_ERROR, "MXF requires a raw JPEG 2000 codestream starting with SOC\n");
         return AVERROR_INVALIDDATA;
     }
+    if (mxf->header_written)
+        return 1;
 
     /* Extract useful size information from the SIZ marker */
     if (bytestream2_get_be16(&g) != JPEG2000_SIZ) {
@@ -3086,8 +3135,7 @@ static int mxf_parse_jpeg2000_frame(AVFormatContext *s, AVStream *st, AVPacket *
         av_log(s, AV_LOG_ERROR, "Unsupported JPEG 2000 component count: %u\n", j2k_ncomponents);
         return AVERROR_INVALIDDATA;
     }
-    /* JP2 component mapping can change the decoded channel count. */
-    if (!is_jp2 && j2k_ncomponents != pix_desc->nb_components) {
+    if (j2k_ncomponents != pix_desc->nb_components) {
         av_log(s, AV_LOG_ERROR, "Incoherence about components image number.\n");
         return AVERROR_INVALIDDATA;
     }
@@ -3100,6 +3148,47 @@ static int mxf_parse_jpeg2000_frame(AVFormatContext *s, AVStream *st, AVPacket *
     sc->j2k_info.j2k_csiz = j2k_ncomponents;
     sc->frame_size = pkt->size;
     sc->sub_descriptor = JPEG2000SubDescriptor;
+    sc->j2k_info.picture_component_depth = 0;
+    memset(sc->j2k_info.layout, 0, sizeof(sc->j2k_info.layout));
+    if (j2k_ncomponents == 3) {
+        const uint8_t *comp = sc->j2k_info.j2k_comp_desc;
+        const char *codes = "YUV";
+        int depth[3], min_depth = INT_MAX, max_depth = 0;
+
+        for (int i = 0; i < 3; i++) {
+            depth[i] = (comp[3 * i] & 0x7f) + 1;
+            min_depth = FFMIN(min_depth, depth[i]);
+            max_depth = FFMAX(max_depth, depth[i]);
+        }
+
+        /* PixelLayout describes the coded depth independently of signedness. */
+        if (pix_desc->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_XYZ)) {
+            int xyz = pix_desc->flags & AV_PIX_FMT_FLAG_XYZ;
+
+            if (max_depth > (xyz ? 12 : 16) ||
+                (min_depth < 8 && (st->codecpar->color_range == AVCOL_RANGE_MPEG || xyz))) {
+                avpriv_report_missing_feature(s, "JPEG 2000 %s component precisions %d/%d/%d",
+                                              xyz ? "XYZ" : "RGB", depth[0], depth[1], depth[2]);
+                return AVERROR_PATCHWELCOME;
+            }
+            sc->picture_descriptor_key = &mxf_rgba_descriptor_key;
+            sc->j2k_info.picture_component_depth = max_depth;
+            if (xyz)
+                codes = "\xD8\xD9\xDA"; // ST 429-4
+            else if (st->codecpar->format == AV_PIX_FMT_BGR24 ||
+                     st->codecpar->format == AV_PIX_FMT_BGR48BE ||
+                     st->codecpar->format == AV_PIX_FMT_BGR48LE)
+                codes = "BGR";
+            else
+                codes = "RGB";
+        } else if (min_depth == max_depth && max_depth >= 8 && max_depth <= 16) {
+            sc->j2k_info.picture_component_depth = max_depth;
+        }
+        for (int i = 0; i < 3; i++) {
+            sc->j2k_info.layout[2 * i]     = codes[i];
+            sc->j2k_info.layout[2 * i + 1] = depth[i];
+        }
+    }
 
     return 1;
 }
@@ -3141,16 +3230,21 @@ static int mxf_parse_mpeg2_frame(AVFormatContext *s, AVStream *st,
     MXFContext *mxf = s->priv_data;
     MXFStreamContext *sc = st->priv_data;
     uint32_t c = -1;
+    int has_seq_ext = 0;
     int has_gop = 0;
     int i;
 
     for(i = 0; i < pkt->size - 4; i++) {
         c = (c<<8) + pkt->data[i];
         if (c == 0x1b5) {
-            if ((pkt->data[i+1] & 0xf0) == 0x10) { // seq ext
-                st->codecpar->profile = pkt->data[i+1] & 0x07;
-                st->codecpar->level   = pkt->data[i+2] >> 4;
-                sc->low_delay = pkt->data[i+6] >> 7;
+            if (i + 6 < pkt->size && (pkt->data[i+1] & 0xf0) == 0x10) { // seq ext
+                if (!mxf->header_written) {
+                    st->codecpar->profile = pkt->data[i+1] & 0x07;
+                    st->codecpar->level   = pkt->data[i+2] >> 4;
+                    sc->low_delay = pkt->data[i+6] >> 7;
+                    sc->interlaced = !(pkt->data[i + 2] & 0x08); // progressive_sequence
+                    has_seq_ext = 1;
+                }
             } else if (i + 4 < pkt->size && (pkt->data[i+1] & 0xf0) == 0x20) { // seq display ext
                 /* Header metadata must keep its size when rewritten. */
                 if (!mxf->header_written && (pkt->data[i+1] & 0x01)) { // colour_description
@@ -3159,9 +3253,23 @@ static int mxf_parse_mpeg2_frame(AVFormatContext *s, AVStream *st,
                     sc->color_space     = pkt->data[i+4];
                 }
             } else if (i + 5 < pkt->size && (pkt->data[i+1] & 0xf0) == 0x80) { // pict coding ext
-                sc->interlaced = !(pkt->data[i+5] & 0x80); // progressive frame
-                if (sc->interlaced)
-                    sc->field_dominance = 1 + !(pkt->data[i+4] & 0x80); // top field first
+                int progressive_frame = pkt->data[i + 5] & 0x80;
+
+                if (!mxf->header_written) {
+                    int structure = pkt->data[i + 3] & 3;
+
+                    if (!has_seq_ext)
+                        sc->interlaced = !progressive_frame;
+
+                    /* An interlaced sequence can contain progressive pictures.
+                     * Use the opening picture's order for the whole descriptor. */
+                    if (sc->interlaced) {
+                        if (structure == AV_PICTURE_STRUCTURE_FRAME)
+                            sc->field_dominance = 1 + !(pkt->data[i + 4] & 0x80); // top field first
+                        else
+                            sc->field_dominance = structure;
+                    }
+                }
                 break;
             }
         } else if (c == 0x1b8) { // gop
