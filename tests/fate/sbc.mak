@@ -32,6 +32,12 @@ fate-sbc-44100-2-stereo: CMD = enc_dec wav $(TARGET_PATH)/tests/data/asynth-4410
         sbc "-c:a sbc -b:a 200k" wav
 fate-sbc-44100-2-stereo: CMP_SHIFT=-292 # 73 samples
 
+# The second pass must decode like the first one
+fate-sbc-flush: tests/data/asynth-44100-2.wav
+fate-sbc-flush: CMD = enc_dec wav $(TARGET_PATH)/tests/data/asynth-44100-2.wav \
+        sbc "-c:a sbc -b:a 200k -t 0.05" wav "" "-stream_loop 1"
+fate-sbc-flush: CMP_SHIFT=-292 # 73 samples
+
 FATE_SBC += $(FATE_SBC_TRANSCODE-yes)
 
 FATE_FFMPEG += $(FATE_SBC)
