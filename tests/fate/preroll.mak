@@ -68,7 +68,7 @@ fate-preroll-aac-concat-seek: CMD = seek_concat $(SRC_PATH)/tests/preroll.ffconc
 
 # An inpoint on a video keyframe: the cut starts at that keyframe.
 FATE_PREROLL_FFPROBE-$(call ALLYES, CONCAT_DEMUXER MATROSKA_DEMUXER H264_DECODER AAC_DECODER FILE_PROTOCOL PIPE_PROTOCOL) += fate-preroll-aac-concat-inpoint
-fate-preroll-aac-concat-inpoint: CMD = printf "ffconcat version 1.0\nfile file:%s\ninpoint 3\n" $(TARGET_SAMPLES)/mkv/test7_cut.mkv | run ffprobe$(PROGSSUF)$(EXESUF) -protocol_whitelist pipe,file -safe 0 -auto_convert 0 -f concat -i pipe: -read_intervals %+\#4 -show_entries packet=stream_index,pts,flags:packet_side_data=skip_samples -print_format compact
+fate-preroll-aac-concat-inpoint: CMD = printf "ffconcat version 1.0\nfile file:%s\ninpoint 3\n" $(TARGET_SAMPLES)/mkv/test7_cut.mkv | probe -protocol_whitelist pipe,file -safe 0 -auto_convert 0 -f concat -i pipe: -read_intervals %+\#4 -show_entries packet=stream_index,pts,flags:packet_side_data=skip_samples -print_format compact
 
 # A seek close to the start of a stream whose start time is unknown.
 FATE_PREROLL_SEEK-$(call DEMDEC, AAC, AAC) += fate-preroll-aac-adts-seek-start
@@ -77,7 +77,7 @@ fate-preroll-aac-adts-seek-start: CMD = run libavformat/tests/seek$(EXESUF) $(TA
 # A seek that the pre-roll moves to the start of an Ogg stream, with open
 # bounds and with finite ones.
 FATE_PREROLL_FFPROBE-$(call DEMDEC, OGG, OPUS) += fate-preroll-opus-ogg-landing-start
-fate-preroll-opus-ogg-landing-start: CMD = run ffprobe$(PROGSSUF)$(EXESUF) $(PREROLL_OPT) -select_streams a:0 -read_intervals 0.05%+\#2 -show_entries packet=pts -print_format compact $(TARGET_SAMPLES)/audiomatch/tones_opus_48000_stereo.opus
+fate-preroll-opus-ogg-landing-start: CMD = probe $(PREROLL_OPT) -select_streams a:0 -read_intervals 0.05%+\#2 -show_entries packet=pts -print_format compact $(TARGET_SAMPLES)/audiomatch/tones_opus_48000_stereo.opus
 FATE_PREROLL_SEEK-$(call DEMDEC, OGG, OPUS) += fate-preroll-opus-ogg-landing-start-bounded
 fate-preroll-opus-ogg-landing-start-bounded: CMD = run libavformat/tests/seek$(EXESUF) $(TARGET_SAMPLES)/audiomatch/tones_opus_48000_stereo.opus -seekforw 50000 -seekmin 0 -seekmax 55000 -frames 2 -duration 0 $(PREROLL_OPT)
 
