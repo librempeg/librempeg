@@ -131,24 +131,23 @@ static int fn(src_init)(AVFilterContext *ctx)
 
     int half = s->half;
     int is_down = s->L < s->M;
-    long double cutoff_scale = is_down ? (s->bandwidth * s->L / (long double)s->M) : s->bandwidth;
+    long double cutoff = is_down ? (s->bandwidth * s->L / (long double)s->M) : s->bandwidth;
     for (int phase = 0; phase < s->L; phase++) {
+        long double alpha = 4.5L;
+        long double beta = M_PIl * alpha;
+        long double scale = 1.0L / av_bessel_i0(beta);
         long double dn = phase / (long double)s->L;
         long double sum = 0.0L;
 
         for (int k = 0; k < s->quality; k++) {
-            long double dist = fabsl((half - 1) + dn - k) * M_PIl;
+            long double dist = fabsl((half - 1) + dn - k);
             long double ratio = dist / half;
-            long double h;
+            long double h, w;
 
             if (dist != 0.0) {
-                const long double a0 = 0.35875L;
-                const long double a1 = 0.48829L;
-                const long double a2 = 0.14128L;
-                const long double a3 = 0.01168L;
-
-                h = sinl(dist * cutoff_scale) / (dist * cutoff_scale);
-                h *= a0 + a1 * cosl(ratio) + a2 * cosl(2L * ratio) + a3 * cosl(3L * ratio);
+                h = sinl(dist * cutoff * M_PIl) / (dist * M_PIl * cutoff);
+                w = av_bessel_i0(beta * sqrtl(1.0L - ratio * ratio)) * scale;
+                h *= w;
             } else {
                 h = 1.0L;
             }
