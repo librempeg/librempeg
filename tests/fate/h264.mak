@@ -520,7 +520,7 @@ fate-h264-encparams: CMD = venc_data $(TARGET_SAMPLES)/h264-conformance/FRext/FR
 FATE_SAMPLES_DUMP_DATA += fate-h264-encparams
 
 # Progressive-source fields must not acquire an interlaced stream label.
-fate-h264-twofields-packet-probe: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -bitexact -v 0 -select_streams v \
+fate-h264-twofields-packet-probe: CMD = probe -v 0 -select_streams v \
                                           -show_entries stream=field_order,avg_frame_rate \
                                           $(TARGET_SAMPLES)/h264/twofields_packet.mp4
 
@@ -534,6 +534,6 @@ tests/data/h264-pic-struct-mismatch.h264: | tests/data
 	      printf '\000\000\000\001\145\210\202\013\002\277\366\366\163\174\012\153\155\260\365\037'; } > $@
 
 fate-h264-field-order-poc: tests/data/h264-pic-struct-mismatch.h264
-fate-h264-field-order-poc: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -v error -bitexact \
+fate-h264-field-order-poc: CMD = probe -v error \
     -show_entries stream=field_order:frame=interlaced_frame,top_field_first -of compact \
     $(TARGET_PATH)/tests/data/h264-pic-struct-mismatch.h264
