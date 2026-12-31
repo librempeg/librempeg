@@ -133,6 +133,7 @@ static int fn(src_init)(AVFilterContext *ctx)
     int is_down = s->L < s->M;
     long double cutoff = is_down ? (s->bandwidth * s->L / (long double)s->M) : s->bandwidth;
     for (int phase = 0; phase < s->L; phase++) {
+        ftype *coeffp = coeff + phase * s->quality;
         long double alpha = 4.5L;
         long double beta = M_PIl * alpha;
         long double scale = 1.0L / av_bessel_i0(beta);
@@ -152,12 +153,13 @@ static int fn(src_init)(AVFilterContext *ctx)
                 h = 1.0L;
             }
 
-            sum += coeff[phase * s->quality + k] = h;
+            coeffp[k] = h;
+            sum += coeffp[k];
         }
 
         long double inv = 1.0L / sum;
         for (int k = 0; k < s->quality; k++)
-            coeff[phase * s->quality + k] *= inv;
+            coeffp[k] *= inv;
     }
 
     for (int ch = 0; ch < channels; ch++) {
