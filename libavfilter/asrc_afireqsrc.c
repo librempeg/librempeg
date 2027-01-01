@@ -229,6 +229,20 @@ static int activate(AVFilterContext *ctx)
     return ff_filter_frame(outlink, frame);
 }
 
+static av_cold int init(AVFilterContext *ctx)
+{
+    AudioFIRSourceContext *s = ctx->priv;
+
+    for (int n = 1; n < s->nb_freq; n++) {
+        if (s->freq_points_opt[n] <= s->freq_points_opt[n-1]) {
+            av_log(ctx, AV_LOG_ERROR, "bands central frequencies must be in strictly increasing order\n");
+            return AVERROR(EINVAL);
+        }
+    }
+
+    return 0;
+}
+
 static av_cold void uninit(AVFilterContext *ctx)
 {
     AudioFIRSourceContext *s = ctx->priv;
@@ -255,6 +269,7 @@ const FFFilter ff_asrc_afireqsrc = {
     .p.name        = "afireqsrc",
     .p.description = NULL_IF_CONFIG_SMALL("Generate a Finite Impulse Response equalizer coefficients audio stream."),
     .p.priv_class  = &afireqsrc_class,
+    .init          = init,
     .uninit        = uninit,
     .activate      = activate,
     .priv_size     = sizeof(AudioFIRSourceContext),
