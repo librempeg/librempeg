@@ -8004,11 +8004,17 @@ Set sample rate of output audio stream, default is @code{44100}.
 Set number of samples per each frame in output audio stream. Default is @code{1024}.
 
 @item interp, i
-Set interpolation method for FIR equalizer coefficients. Can be @code{linear} or @code{cubic} or @code{cosine} or @code{smooth}.
+Set the interpolation method for FIR equalizer coefficients. Can be @code{linear} or @code{cubic} or @code{cosine} or @code{smooth}.
 
 @item phase, h
-Set phase type of FIR filter. Can be @code{linear} or @code{min}: minimum-phase.
-Default is minimum-phase filter.
+Set the phase of FIR filter. Allowed range is from @code{-1} to @code{1}. Default value is minimum-phase filter: @code{-1}.
+
+@item invert, v
+Invert magnitude response of the final FIR filter coefficients. Default is disabled.
+
+@item percentage, e
+Set the magnitude percentage of the final FIR filter coefficients. Allowed range is from @code{0} to @code{100}.
+Default value is full magnitude, @code{100}.
 @end table
 
 @section afirsrc
