@@ -802,10 +802,10 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *inpicref)
     case HDMI:
         for (int i = 0; i < s->nb_planes; i++) {
             int h = s->height >> ((i == 1 || i == 2) ? s->vsub : 0);
-            int b = (s->blanks) >> ((i == 1 || i == 2) ? s->vsub : 0);
+            int b = AV_CEIL_RSHIFT(s->blanks, (i == 1 || i == 2) ? s->vsub : 0);
 
             for (int j = h; j < h + b; j++)
-                memset(oleft->data[i] + j * s->linesize[i], 0, s->linesize[i]);
+                memset(oleft->data[i] + j * oleft->linesize[i], 0, s->linesize[i]);
         }
         av_fallthrough;
     case SIDE_BY_SIDE:
