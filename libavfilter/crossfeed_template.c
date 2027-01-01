@@ -90,6 +90,8 @@ static int fn(init_state)(AVFilterContext *ctx)
         s->block_samples = s->block_size;
         if (!stc->mid)
             stc->mid = av_calloc(s->block_samples * 2, sizeof(*stc->mid));
+        if (!stc->mid)
+            return AVERROR(ENOMEM);
         for (int i = 0; i < 3; i++) {
             if (!stc->side[i])
                 stc->side[i] = av_calloc(s->block_samples * 2, sizeof(*stc->side[0]));
