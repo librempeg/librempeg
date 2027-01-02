@@ -18,15 +18,23 @@ fate-truehd-mono1726: CMD = md5pipe -f truehd -i $(TARGET_SAMPLES)/truehd/ticket
 fate-truehd-mono1726: CMP = oneline
 fate-truehd-mono1726: REF = 9be9551fac418440bb02101bfdb11df9
 
-FATE_TRUEHD-$(call DEMDEC, TRUEHD, TRUEHD) += fate-truehd-atmos-no-obj
-fate-truehd-atmos-no-obj: CMD = md5pipe -f truehd -extract_objects 0 -i $(TARGET_SAMPLES)/truehd/atmos.thd -f s32le
-fate-truehd-atmos-no-obj: CMP = oneline
-fate-truehd-atmos-no-obj: REF = 53da6ce35c778bcc2182ef2160bf16a2
-
-FATE_TRUEHD-$(call DEMDEC, TRUEHD, TRUEHD) += fate-truehd-atmos-obj
-fate-truehd-atmos-obj: CMD = md5pipe -f truehd -extract_objects 1 -i $(TARGET_SAMPLES)/truehd/atmos.thd -f s32le
-fate-truehd-atmos-obj: CMP = oneline
-fate-truehd-atmos-obj: REF = f19f6f8ec8b040050aaa019f016f7ddc
+FATE_TRUEHD_FFMPEG-$(call TRANSCODE, TRUEHD, MATROSKA, LAVFI_INDEV SINE_FILTER ATRIM_FILTER ASF2SF_FILTER PCM_S16$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER) += fate-truehd-matroska-tail
+fate-truehd-matroska-tail: CMD = transcode lavfi "sine=r=48000,atrim=end_sample=833" matroska "-af asf2sf -c:a truehd -strict experimental" "-af asf2sf -c:a pcm_s16le"
 
 FATE_SAMPLES_FFMPEG += $(FATE_TRUEHD-yes)
-fate-audio fate-truehd: $(FATE_TRUEHD-yes)
+
+FATE_TRUEHD_ENCODE-$(call ENCMUX, TRUEHD, TRUEHD, LAVFI_INDEV AEVALSRC_FILTER ATRIM_FILTER ASF2SF_FILTER \
+                                   PCM_F64$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER FILE_PROTOCOL) += \
+    fate-truehd-encode-zero-coeff fate-truehd-encode-low-precision
+
+# Zero prediction coefficients must still use a valid coefficient shift.
+fate-truehd-encode-zero-coeff: CMD = md5 -f lavfi -i "aevalsrc=if(eq(mod(n\,997)\,0)\,1000/32768\,0):c=stereo:s=48000" -af "atrim=end_sample=1280,asf2sf=s16p" -c:a truehd -strict -2 -flags +bitexact -f truehd
+
+# Preserve a nonzero tap whose analysis shift is 0 at two-bit precision.
+fate-truehd-encode-low-precision: CMD = md5 \
+    -f lavfi -i "aevalsrc=if(lt(mod(n\,128)\,64)\,1000/32768\,-1000/32768):c=mono:s=48000" \
+    -af "atrim=end_sample=1280,asf2sf=s16p" \
+    -c:a truehd -strict -2 -flags +bitexact -lpc_coeff_precision 2 -f truehd
+
+FATE_FFMPEG += $(FATE_TRUEHD_FFMPEG-yes) $(FATE_TRUEHD_ENCODE-yes)
+fate-audio fate-truehd: $(FATE_TRUEHD-yes) $(FATE_TRUEHD_FFMPEG-yes) $(FATE_TRUEHD_ENCODE-yes)

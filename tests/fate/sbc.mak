@@ -1,9 +1,15 @@
 FATE_SBC_TRANSCODE-$(call ENCDEC2, SBC, PCM_S16LE, SBC, SBC_PARSER ASF2SF_FILTER WAV_DEMUXER WAV_MUXER) += \
-    $(addprefix fate-sbc-, 16000-1 44100-1 48000-1 44100-2-joint-stereo 44100-2-stereo-low-delay 44100-2-stereo 44100-2-joint-stereo-four-subbands)
-fate-sbc-16000-1: tests/data/asynth-16000-1.wav
+    $(addprefix fate-sbc-, msbc 16000-1 44100-1 48000-1 44100-2-joint-stereo 44100-2-stereo-low-delay 44100-2-stereo 44100-2-joint-stereo-four-subbands flush)
+FATE_SBC_TRANSCODE-$(call ENCDEC2, SBC, PCM_S16LE, SBC, ASF2SF_FILTER WAV_DEMUXER WAV_MUXER) += fate-sbc-noparse
+fate-sbc-16000-1 fate-sbc-msbc fate-sbc-noparse: tests/data/asynth-16000-1.wav
 fate-sbc-16000-1: CMD = enc_dec wav $(TARGET_PATH)/tests/data/asynth-16000-1.wav \
-        sbc "-c:a sbc -profile msbc" wav
-fate-sbc-16000-1: CMP_SHIFT=-146  # 73 samples
+        sbc "-c:a sbc" wav
+fate-sbc-msbc: CMD = enc_dec wav $(TARGET_PATH)/tests/data/asynth-16000-1.wav \
+        sbc "-c:a sbc -profile:a msbc" wav
+# Each packet is one 57-byte frame, as long as the file fits in one read
+fate-sbc-noparse: CMD = enc_dec wav $(TARGET_PATH)/tests/data/asynth-16000-1.wav \
+        sbc "-c:a sbc -profile:a msbc -t 1" wav "" "-fflags +noparse -raw_packet_size 57"
+fate-sbc-16000-1 fate-sbc-msbc fate-sbc-noparse: CMP_SHIFT=-146  # 73 samples
 
 fate-sbc-48000-1: tests/data/asynth-48000-1.wav
 fate-sbc-48000-1: CMD = enc_dec wav $(TARGET_PATH)/tests/data/asynth-48000-1.wav \

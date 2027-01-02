@@ -1,38 +1,39 @@
-45adc7a7d034c77b00dba937b79a3c53 *tests/data/fate/matroska-encoding-delay.matroska
-961258 tests/data/fate/matroska-encoding-delay.matroska
+8ef68d55167e9e22c12cff641e1d4814 *tests/data/fate/matroska-encoding-delay.matroska
+962423 tests/data/fate/matroska-encoding-delay.matroska
 #extradata 0:       22, 0x32ea0490
-#tb 0: 1/1000
+#tb 0: 1/100000
 #media_type 0: video
 #codec_id 0: mpeg2video
 #dimensions 0: 720x608
 #sar 0: 152/135
-#tb 1: 1/1000
+#tb 1: 1/100000
 #media_type 1: audio
 #codec_id 1: mp2
 #sample_rate 1: 48000
 #channel_layout_name 1: stereo
-1,        -10,        -10,       24,     1152, 0x12876351, S=1,       10
-0,          0,          0,       40,   237628, 0xeff25579
-1,         14,         14,       24,     1152, 0x403b66d3
-1,         38,         38,       24,     1152, 0x3da75439
-0,         40,         40,       40,   238066, 0xb2265f41
-1,         62,         62,       24,     1152, 0x8bb971fb
-0,         80,         80,       40,   237723, 0x00d7cd24
-1,         86,         86,       24,     1152, 0x7f9c665b
-1,        110,        110,       24,     1152, 0x2a534a0b
-0,        120,        120,       40,   238290, 0xbe18b18f
-1,        134,        134,       16,     1152, 0xd2d15b93, S=1,       10
+1,      -1002,      -1002,     2400,     1152, 0x724077b8, S=1, Skip Samples,       10, 0x08d300e2
+0,          0,          0,     4000,   237628, 0xeff25579
+1,       1398,       1398,     2400,     1152, 0x80625572
+1,       3798,       3798,     2400,     1152, 0x7d7f4dce
+0,       4000,       4000,     4000,   238066, 0xb2265f41
+1,       6198,       6198,     2400,     1152, 0xa6725739
+0,       8000,       8000,     4000,   237723, 0x00d7cd24
+1,       8598,       8598,     2400,     1152, 0xc9e85398
+1,      10998,      10998,     2400,     1152, 0xda1287d3
+0,      12000,      12000,     4000,   238290, 0xbe18b18f
+1,      13398,      13398,     2400,     1152, 0x1c9a6102
+1,      15798,      15798,      202,     1152, 0xe0b49e4e, S=1, Skip Samples,       10, 0x00ce0023
 [PACKET]
 codec_type=audio
 stream_index=1
-pts=-10
-pts_time=-0.010000
-dts=-10
-dts_time=-0.010000
-duration=24
+pts=-1002
+pts_time=-0.010020
+dts=-1002
+dts_time=-0.010020
+duration=2400
 duration_time=0.024000
 size=1152
-pos=1263
+pos=1262
 flags=K__
 [SIDE_DATA]
 side_data_type=Skip Samples

@@ -14,7 +14,7 @@ FATE_LAVF_AUDIO-$(call ENCDEC,  PCM_S16LE,    W64)              += w64
 FATE_LAVF_AUDIO-$(call ENCDEC,  TTA,          TTA)              += tta
 FATE_LAVF_AUDIO-$(call ENCMUX,  TTA,          MATROSKA_AUDIO)   += mka
 FATE_LAVF_AUDIO_RESAMPLE-$(call ENCDEC,  PCM_S16BE_PLANAR, AST) += ast
-FATE_LAVF_AUDIO-$(call ENCDEC,  DFPWM,        DFPWM)            += dfpwm
+FATE_LAVF_AUDIO_RESAMPLE-$(call ENCDEC,  DFPWM,          DFPWM) += dfpwm
 FATE_LAVF_AUDIO_RESAMPLE-$(call ENCDEC,  PCM_U8,           RSO) += rso
 FATE_LAVF_AUDIO_RESAMPLE-$(call ENCDEC,  PCM_S16LE,        SOX) += sox
 FATE_LAVF_AUDIO_RESAMPLE-$(call ENCDEC,  PCM_U8,           VOC) += voc
@@ -30,11 +30,11 @@ $(FATE_LAVF_AUDIO): $(AREF)
 
 fate-lavf-aiff: CMD = lavf_audio "" "-metadata copyright=noone" # codespell:ignore
 fate-lavf-al fate-lavf-ul: CMD = lavf_audio "" "" "-ar 44100"
-fate-lavf-dfpwm: CMD = lavf_audio "" "-sample_rate 44100" "-sample_rate 44100 -c:a pcm_u8"
+fate-lavf-dfpwm: CMD = lavf_audio "" "" "-sample_rate 44100"
 #FIXME - fate-lavf-ogg fails on aarch64 when frame_size is 4096
 fate-lavf-ogg: CMD = lavf_audio "" "-frame_size 4608 -c:a flac"
 fate-lavf-s16.voc: CMD = lavf_audio "-ac 2" "-c:a pcm_s16le"
-#fate-lavf-ast: CMD = lavf_audio "-ac 2" "-loopstart 1 -loopend 10"
+fate-lavf-ast: CMD = lavf_audio "-ac 2" "-loopstart 1 -loopend 10"
 fate-lavf-mka: CMD = lavf_audio "" "-c:a tta"
 fate-lavf-voc: CMD = lavf_audio "" "-c:a pcm_u8"
 fate-lavf-peak.wav: CMD = lavf_audio "" "-write_peak on"

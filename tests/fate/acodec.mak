@@ -30,7 +30,7 @@ FATE_ACODEC_PCM_RESAMPLE-$(call ENCDEC, PCM_S16LE_PLANAR, NUT) += s16le_planar
 FATE_ACODEC_PCM_RESAMPLE-$(call ENCDEC, PCM_S24LE_PLANAR, NUT) += s24le_planar
 FATE_ACODEC_PCM_RESAMPLE-$(call ENCDEC, PCM_S32LE_PLANAR, NUT) += s32le_planar
 
-FATE_ACODEC_PCM-$(CONFIG_ASF2SF_FILTER) += $(FATE_ACODEC_PCM_RESAMPLE-yes)
+FATE_ACODEC_PCM-$(CONFIG_ARESAMPLE_FILTER) += $(FATE_ACODEC_PCM_RESAMPLE-yes)
 FATE_ACODEC_PCM := $(if $(call ENCDEC, PCM_S16LE, WAV), $(FATE_ACODEC_PCM-yes))
 FATE_ACODEC_PCM := $(FATE_ACODEC_PCM:%=fate-acodec-pcm-%)
 FATE_ACODEC += $(FATE_ACODEC_PCM)
@@ -59,7 +59,7 @@ FATE_ACODEC_ADPCM-$(call ENCDEC, ADPCM_SWF,     FLV)      += swf
 FATE_ACODEC_ADPCM-$(call ENCDEC, ADPCM_SWF,     WAV)      += swf-wav
 FATE_ACODEC_ADPCM-$(call ENCDEC, ADPCM_YAMAHA,  WAV)      += yamaha
 
-FATE_ACODEC_ADPCM-$(CONFIG_ASF2SF_FILTER) += $(FATE_ACODEC_ADPCM_RESAMPLE-yes)
+FATE_ACODEC_ADPCM-$(CONFIG_ARESAMPLE_FILTER) += $(FATE_ACODEC_ADPCM_RESAMPLE-yes)
 FATE_ACODEC_ADPCM := $(if $(call ENCDEC, PCM_S16LE, WAV), $(FATE_ACODEC_ADPCM-yes))
 FATE_ACODEC_ADPCM := $(FATE_ACODEC_ADPCM:%=fate-acodec-adpcm-%)
 FATE_ACODEC += $(FATE_ACODEC_ADPCM)
@@ -114,15 +114,20 @@ FATE_ACODEC-$(call ENCDEC, ALAC, MOV, ASF2SF_FILTER) += fate-acodec-alac
 fate-acodec-alac: FMT = mov
 fate-acodec-alac: CODEC = alac -compression_level 1
 
-FATE_ACODEC-$(call ENCDEC, DCA, DTS, ASF2SF_FILTER) += fate-acodec-dca
+FATE_ACODEC-$(call ENCDEC, DCA, DTS, ASF2SF_FILTER) += fate-acodec-dca fate-acodec-dca-lfe
 fate-acodec-dca: tests/data/asynth-44100-2.wav
 fate-acodec-dca: SRC = tests/data/asynth-44100-2.wav
-fate-acodec-dca: CMD = md5 -i $(TARGET_PATH)/$(SRC) -c:a dca -strict -2 -f dts -flags +bitexact -af asf2sf
+fate-acodec-dca: CMD = md5 -i $(TARGET_PATH)/$(SRC) -c:a dca -strict -2 -f dts -flags +bitexact -af aresample
 fate-acodec-dca: CMP = oneline
 fate-acodec-dca: REF = 2aa580ac67820fce4f581b96ebb34acc
+fate-acodec-dca-lfe: tests/data/asynth-44100-6.wav
+fate-acodec-dca-lfe: SRC = tests/data/asynth-44100-6.wav
+fate-acodec-dca-lfe: CMD = md5 -i $(TARGET_PATH)/$(SRC) -c:a dca -strict -2 -f dts -flags +bitexact -af aresample
+fate-acodec-dca-lfe: CMP = oneline
+fate-acodec-dca-lfe: REF = f835cf293f5495c3107ac8a6a8adcab5
 
 FATE_ACODEC-$(call ENCDEC, DCA, WAV, ASF2SF_FILTER PIPE_PROTOCOL) += fate-acodec-dca2
-fate-acodec-dca2: CMD = enc_dec_pcm dts wav s16le $(SRC) -c:a dca -strict -2 -flags +bitexact -af asf2sf
+fate-acodec-dca2: CMD = enc_dec_pcm dts wav s16le $(SRC) -c:a dca -strict -2 -flags +bitexact -af aresample
 fate-acodec-dca2: REF = $(SRC)
 fate-acodec-dca2: CMP = stddev
 fate-acodec-dca2: CMP_SHIFT = -2048
@@ -156,14 +161,26 @@ fate-acodec-ra144: CMP_SHIFT = -320
 FATE_ACODEC-$(call ENCDEC, ROQ_DPCM, ROQ, ASF2SF_FILTER) += fate-acodec-roqaudio
 fate-acodec-roqaudio: FMT = roq
 fate-acodec-roqaudio: CODEC = roq_dpcm
-fate-acodec-roqaudio: ENCOPTS = -af ardftsrc=22050
-fate-acodec-roqaudio: DECOPTS = -af ardftsrc=44100
+fate-acodec-roqaudio: ENCOPTS = -af aresample=22050:tsf=s16p
+fate-acodec-roqaudio: DECOPTS = -af aresample=44100:tsf=s16p
 
 FATE_ACODEC-$(call ENCDEC, S302M, MPEGTS, ASF2SF_FILTER) += fate-acodec-s302m
 fate-acodec-s302m: FMT = mpegts
 fate-acodec-s302m: CODEC = s302m
-fate-acodec-s302m: ENCOPTS = -af ardftsrc=48000 -strict -2
-fate-acodec-s302m: DECOPTS = -af ardftsrc=44100
+fate-acodec-s302m: ENCOPTS = -af aresample=48000:tsf=s16p -strict -2
+fate-acodec-s302m: DECOPTS = -af aresample=44100:tsf=s16p
+
+FATE_ACODEC-FFPROBE-$(call ALLYES, MPEGTS_DEMUXER S302M_DECODER DOLBY_E_DECODER) += fate-acodec-ffprobe-s302m-20-dolbye-16
+fate-acodec-ffprobe-s302m-20-dolbye-16: CMD = probe -show_entries stream=codec_name,sample_fmt,sample_rate,channel_layout \
+  -print_format compact -non_pcm_mode decode_copy -i $(TARGET_SAMPLES)/s302m/s302_20bits_DolbyE_16bits.ts
+
+FATE_ACODEC-FFPROBE-$(call ALLYES, MPEGTS_DEMUXER S302M_DECODER DOLBY_E_DECODER) += fate-acodec-ffprobe-s302m-20-dolbye-20
+fate-acodec-ffprobe-s302m-20-dolbye-20: CMD = probe -show_entries stream=codec_name,sample_fmt,sample_rate,channel_layout \
+  -print_format compact -non_pcm_mode decode_copy -i $(TARGET_SAMPLES)/s302m/s302_20bits_DolbyE_20bits.ts
+
+FATE_ACODEC-FFPROBE-$(call ALLYES, MPEGTS_DEMUXER S302M_DECODER DOLBY_E_DECODER) += fate-acodec-ffprobe-s302m-24-dolbye-20
+fate-acodec-ffprobe-s302m-24-dolbye-20: CMD = probe -show_entries stream=codec_name,sample_fmt,sample_rate,channel_layout \
+  -print_format compact -non_pcm_mode decode_copy -i $(TARGET_SAMPLES)/s302m/s302_24bits_DolbyE_20bits.ts
 
 FATE_ACODEC-$(call ENCDEC, WAVPACK, WV, ASF2SF_FILTER) += fate-acodec-wavpack
 fate-acodec-wavpack: FMT = wv

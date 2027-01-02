@@ -1,21 +1,21 @@
 /*
  * Copyright (c) 2015 Martin Storsjo
  *
- * This file is part of Librempeg
+ * This file is part of FFmpeg.
  *
- * Librempeg is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 3 of the License, or
- * (at your option) any later version.
+ * FFmpeg is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
  *
- * Librempeg is distributed in the hope that it will be useful,
+ * FFmpeg is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
  *
- * You should have received a copy of the GNU General Public License along
- * with Librempeg; if not, write to the Free Software Foundation, Inc.,
- * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with FFmpeg; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
 #include "config.h"
@@ -604,6 +604,55 @@ static void test_global_sidx(const char *movflags)
     avformat_close_input(&ic);
 }
 
+/* Trim a packet under a second AAC description, with and without a switch. */
+static void test_aac_stsd(int change)
+{
+    AVFormatContext *ic = NULL;
+    uint8_t *config;
+    const uint8_t *trim;
+
+    av_dict_set(&opts, "use_editlist", "0", 0);
+    init(0, 0);
+    if (av_new_packet(pkt, 6) < 0)
+        exit(1);
+    memcpy(pkt->data, "\x21\x10\x04\x60\x8c\x1c", 6);
+    pkt->stream_index = audio_st->index;
+    pkt->pts = pkt->dts = 0;
+    if (change) {
+        uint8_t *sd;
+
+        pkt->duration = 1024;
+        check(av_write_frame(ctx, pkt) >= 0, "Failed to write initial AAC packet");
+        pkt->pts = pkt->dts = 1024;
+        sd = av_packet_new_side_data(pkt, AV_PKT_DATA_SKIP_SAMPLES, 10);
+        if (!sd)
+            exit(1);
+        AV_WL32(sd + 4, 524);
+    }
+    config = av_packet_new_side_data(pkt, AV_PKT_DATA_NEW_EXTRADATA, 2);
+    if (!config)
+        exit(1);
+    AV_WB16(config, change ? 0x1390 : 0x1190); // 22050 or 48000 Hz
+    pkt->duration = change ? 2048 : 441;
+    check(av_write_frame(ctx, pkt) >= 0, "Failed to write AAC packet");
+    av_packet_unref(pkt);
+    finish();
+
+    if (avformat_open_input(&ic, out_path, NULL, NULL) < 0 || av_read_frame(ic, pkt) < 0)
+        exit(1);
+    if (change) {
+        av_packet_unref(pkt);
+        if (av_read_frame(ic, pkt) < 0)
+            exit(1);
+    }
+    trim = av_packet_get_side_data(pkt, AV_PKT_DATA_SKIP_SAMPLES, NULL);
+    printf("rate=%d duration=%"PRId64" discard=%u\n",
+           ic->streams[pkt->stream_index]->codecpar->sample_rate, pkt->duration,
+           trim ? AV_RL32(trim + 4) : 0);
+    av_packet_unref(pkt);
+    avformat_close_input(&ic);
+}
+
 typedef struct DirectInput {
     const uint8_t *data;
     size_t size, pos, split;
@@ -696,11 +745,228 @@ done:
     return ret;
 }
 
+static void test_failed_staged_moof(void)
+{
+    uint8_t data[8 + AV_INPUT_BUFFER_PADDING_SIZE] = { 0 };
+    int ret, failed_size;
+
+    init_out("failed-staged-moof");
+    av_dict_set(&opts, "movflags", "+empty_moov+dash+frag_custom", 0);
+    av_dict_set(&opts, "encryption_scheme", "cenc-aes-ctr", 0);
+    av_dict_set(&opts, "encryption_key", "00112233445566778899aabbccddeeff", 0);
+    av_dict_set(&opts, "encryption_kid", "00112233445566778899aabbccddeeff", 0);
+    init(0, 0);
+    for (int i = 0; i < 5000; i++) {
+        av_packet_unref(pkt);
+        pkt->data = data;
+        pkt->size = 8;
+        pkt->flags = AV_PKT_FLAG_KEY;
+        pkt->stream_index = audio_st->index;
+        pkt->duration = audio_duration;
+        pkt->pts = pkt->dts = i * audio_duration;
+        check(av_write_frame(ctx, pkt) >= 0, "Failed to buffer an audio packet");
+    }
+    av_packet_unref(pkt);
+
+    // Limit growth of the staged moof (40,000 bytes of IVs alone).
+    av_max_alloc(16000);
+    ret = av_write_frame(ctx, NULL);
+    av_max_alloc(INT_MAX);
+    check(ret == AVERROR(ENOMEM), "Expected ENOMEM from the staged moof, got %d", ret);
+    failed_size = out_size;
+    ret = av_write_trailer(ctx);
+    check(ret == AVERROR(ENOMEM), "Expected the trailer to retain ENOMEM, got %d", ret);
+    check(out_size == failed_size, "Trailer wrote data after the failed flush");
+    avio_context_free(&ctx->pb);
+    avformat_free_context(ctx);
+    ctx = NULL;
+    close_out();
+}
+
+static void check_saiz(const uint8_t *expected, size_t expected_size)
+{
+    uint8_t *data;
+    size_t size;
+    int found = 0;
+
+    if (av_file_map(out_path, &data, &size, 0, NULL) < 0) {
+        check(0, "Could not map finalized MP4");
+        return;
+    }
+    // In this fixture, the only saiz box is in the video sample table.
+    for (size_t i = 0; i + expected_size <= size; i++) {
+        if (AV_RB32(data + i + 4) == MKBETAG('s', 'a', 'i', 'z')) {
+            found = !memcmp(data + i, expected, expected_size);
+            break;
+        }
+    }
+    check(found, "Unexpected saiz box");
+    av_file_unmap(data, size);
+}
+
+static void test_saiz(int version, int extended)
+{
+    static const char key[] = "00112233445566778899aabbccddeeff";
+    static const uint8_t filler[] = { 0, 0, 0, 2, 0x0c, 0x80 };
+    static const uint8_t saiz[][28] = {
+        { 0, 0, 0, 18, 's', 'a', 'i', 'z', 0, 0, 0, 0,
+          0, 0, 0, 0, 1, 250 },
+        { 0, 0, 0, 22, 's', 'a', 'i', 'z', 1, 0, 0, 0,
+          0, 0, 0, 0, 0, 2, 0, 250, 1, 0 },
+        { 0, 0, 0, 28, 's', 'a', 'i', 'z', 2, 0, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 250, 0, 1, 0, 0 },
+    };
+    static const uint8_t saiz_v0_extended[] = {
+        0, 0, 0, 19, 's', 'a', 'i', 'z', 0, 0, 0, 0,
+        0, 0, 0, 0, 2, 250, 244,
+    };
+    // Test v0 with the option both off and on (sizes 250 and 244).
+    // The second sample grows to 256 bytes in v1 and 65536 bytes in v2.
+    const int first = 40 * sizeof(filler);
+    const int next = (version == 2 ? 10921 : version == 1 ? 41 : 39) * sizeof(filler);
+    const int too_many = (version == 2 ? 65536 : 41) * sizeof(filler);
+    uint8_t *data = av_mallocz(too_many + AV_INPUT_BUFFER_PADDING_SIZE);
+    AVFormatContext *ic = NULL;
+    int ret;
+
+    if (!data)
+        exit(1);
+    for (int i = 0; i < too_many; i += sizeof(filler))
+        memcpy(data + i, filler, sizeof(filler));
+    if (extended)
+        av_dict_set(&opts, "allow_saiz_version", "1", 0);
+    av_dict_set(&opts, "encryption_scheme", "cenc-aes-ctr", 0);
+    av_dict_set(&opts, "encryption_key", key, 0);
+    av_dict_set(&opts, "encryption_kid", key, 0);
+    init(0, 0);
+    pkt->data = data;
+    pkt->size = first;
+    pkt->flags = AV_PKT_FLAG_KEY;
+    pkt->duration = duration;
+    pkt->pts = pkt->dts = 0;
+    check(av_write_frame(ctx, pkt) >= 0, "Could not write the first sample");
+    if (extended) {
+        pkt->pts = pkt->dts = duration;
+        pkt->size = next;
+        check(av_write_frame(ctx, pkt) >= 0, "Could not write the extended sample");
+    }
+    if (!extended || version == 2) {
+        pkt->pts = pkt->dts = extended ? 2 * duration : duration;
+        pkt->size = too_many;
+        check(av_write_frame(ctx, pkt) == AVERROR_INVALIDDATA, "Expected oversized sample to be rejected");
+    }
+    av_packet_unref(pkt);
+    finish();
+
+    if (extended && !version)
+        check_saiz(saiz_v0_extended, sizeof(saiz_v0_extended));
+    else
+        check_saiz(saiz[version], saiz[version][3]);
+    av_dict_set(&opts, "decryption_key", key, 0);
+    ret = avformat_open_input(&ic, out_path, NULL, &opts);
+    av_dict_free(&opts);
+    check(ret >= 0, "Could not reopen the finalized MP4");
+    if (ret >= 0) {
+        for (int i = 0; i < (extended ? 2 : 1); i++) {
+            int size = i ? next : first;
+
+            ret = av_read_frame(ic, pkt);
+            check(ret >= 0 && pkt->size == size && !memcmp(pkt->data, data, size),
+                  "Sample %d did not decrypt correctly", i);
+            av_packet_unref(pkt);
+        }
+        check(av_read_frame(ic, pkt) == AVERROR_EOF, "Unexpected packet after the accepted samples");
+        avformat_close_input(&ic);
+    }
+    av_free(data);
+}
+
+// A black 16x16 IDR picture followed by a one-byte EOS or EOSTREAM NAL.
+// With two-byte lengths the splitter stops before this three-byte unit.
+static void test_h264_tail(const char *scheme, const char *cenc_version)
+{
+    static const char key[] = "00112233445566778899aabbccddeeff";
+    static const uint8_t avcc[] = {
+        1, 0x42, 0xc0, 0x0a, 0xfd, 0xe1, 0, 19,
+        0x67, 0x42, 0xc0, 0x0a, 0xdd, 0xe8, 0x40, 0, 0, 3,
+        0, 0x40, 0, 0, 0x0c, 0xa3, 0xc4, 0x89, 0xe0,
+        1, 0, 4, 0x68, 0xce, 0x0f, 0xc8,
+    };
+    uint8_t data[15 + AV_INPUT_BUFFER_PADDING_SIZE] = {
+        0, 10, 0x65, 0x88, 0x84, 0x3a, 0x26, 0x28, 0, 9, 2, 0xe0, 0, 1, 10
+    };
+    AVFormatContext *ic = NULL;
+    AVStream *st;
+
+    if (avformat_alloc_output_context2(&ctx, NULL, "mp4", out_path) < 0 ||
+        avio_open(&ctx->pb, out_path, AVIO_FLAG_WRITE) < 0)
+        exit(1);
+    ctx->flags |= AVFMT_FLAG_BITEXACT;
+    st = avformat_new_stream(ctx, NULL);
+    if (!st)
+        exit(1);
+    st->time_base = (AVRational){ 1, 25 };
+    st->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
+    st->codecpar->codec_id = AV_CODEC_ID_H264;
+    st->codecpar->width = st->codecpar->height = 16;
+    st->codecpar->extradata = av_mallocz(sizeof(avcc) + AV_INPUT_BUFFER_PADDING_SIZE);
+    if (!st->codecpar->extradata)
+        exit(1);
+    memcpy(st->codecpar->extradata, avcc, sizeof(avcc));
+    st->codecpar->extradata_size = sizeof(avcc);
+    av_dict_set(&opts, "encryption_scheme", scheme, 0);
+    av_dict_set(&opts, "encryption_version", cenc_version, 0);
+    av_dict_set(&opts, "encryption_key", key, 0);
+    av_dict_set(&opts, "encryption_kid", key, 0);
+    if (avformat_write_header(ctx, &opts) < 0)
+        exit(1);
+    av_dict_free(&opts);
+    pkt->data = data;
+    pkt->size = 15;
+    pkt->flags = AV_PKT_FLAG_KEY;
+    pkt->duration = st->time_base.den / 25;
+    for (int i = 0; i < 2; i++) {
+        data[14] = 10 + i;
+        pkt->pts = pkt->dts = i * pkt->duration;
+        check(av_write_frame(ctx, pkt) >= 0, "Failed to write terminal NAL");
+    }
+    // A truncated length field, a zero length and a truncated payload.
+    for (int i = 0; i < 3; i++) {
+        pkt->size = i ? 15 : 13;
+        data[13] = i == 2 ? 2 : 0;
+        data[14] = i ? 10 : 0;
+        pkt->pts = pkt->dts = (2 + i) * pkt->duration;
+        check(av_write_frame(ctx, pkt) == AVERROR_INVALIDDATA,
+              "Accepted incomplete terminal NAL %d", i);
+    }
+    data[13] = 1;
+    av_packet_unref(pkt);
+    finish();
+
+    av_dict_set(&opts, "decryption_key", key, 0);
+    if (avformat_open_input(&ic, out_path, NULL, &opts) < 0)
+        exit(1);
+    av_dict_free(&opts);
+    for (int i = 0; i < 2; i++) {
+        data[14] = 10 + i;
+        check(av_read_frame(ic, pkt) >= 0 && pkt->size == 15 &&
+              !memcmp(pkt->data, data, 15), "Wrong packet with terminal NAL %d", 10 + i);
+        av_packet_unref(pkt);
+    }
+    check(av_read_frame(ic, pkt) == AVERROR_EOF, "Unexpected packet after terminal NALs");
+    avformat_close_input(&ic);
+}
+
 static void help(void)
 {
-    printf("movenc-test [-w] [-s file] [-r file]\n"
+    printf("movenc-test [-w] [-s file] [-r file] [-a file] [-e file] [-v file] [-t file] [-n file]\n"
+           "-n file     check encrypted H.264 short terminal NALs\n"
+           "-e file     check encrypted output after an oversized saiz entry\n"
+           "-v file     check encrypted output after an saiz entry greater than 255 with use_saiz_versions\n"
            "-w          write output into files\n"
+           "-a file     check audio trim across sample descriptions\n"
            "-s file     check global_sidx output written to file\n"
+           "-t file     check fragmented subtitle timestamps\n"
            "-r file     decode a MOV through direct nonseekable I/O\n");
 }
 
@@ -709,14 +975,33 @@ int main(int argc, char **argv)
     int c;
     uint8_t header[HASH_SIZE];
     uint8_t content[HASH_SIZE];
+    int aac_stsd = 0;
+    int subtitle_fragment = 0;
+    int h264_tail = 0;
+    int saiz_limit = 0;
+    int use_saiz_versions = 0;
     int empty_moov_pos;
     int prev_pos;
 
     for (;;) {
-        c = getopt(argc, argv, "ws:r:h");
+        c = getopt(argc, argv, "ws:r:a:e:v:t:n:h");
         if (c == -1)
             break;
         switch (c) {
+        case 'a':
+            aac_stsd = 1;
+            out_path = optarg;
+            break;
+        case 'n':
+            h264_tail = 1;
+            out_path = optarg;
+            break;
+        case 'e':
+            saiz_limit = 1;
+            av_fallthrough;
+        case 'v':
+            use_saiz_versions = 1;
+            av_fallthrough;
         case 's':
             out_path = optarg;
             break;
@@ -743,6 +1028,37 @@ int main(int argc, char **argv)
     if (!pkt) {
         av_free(md5);
         return 1;
+    }
+
+    if (aac_stsd) {
+        test_aac_stsd(0);
+        test_aac_stsd(1);
+        goto end;
+    }
+    if (subtitle_fragment) {
+        test_subtitle_fragment(out_path, 0);
+        test_subtitle_fragment(out_path, 1);
+        goto end;
+    }
+
+    if (h264_tail) {
+        test_h264_tail("cenc-aes-ctr", "cenc-v1");
+        test_h264_tail("cenc-aes-cbc", "cenc-v1");
+        test_h264_tail("cenc-aes-ctr", "cenc-v3");
+        test_h264_tail("cenc-aes-cbc", "cenc-v3");
+        goto end;
+    }
+
+    if (saiz_limit) {
+        test_saiz(0, 0);
+        goto end;
+    }
+
+    if (use_saiz_versions) {
+        test_saiz(0, 1);
+        test_saiz(1, 1);
+        test_saiz(2, 1);
+        goto end;
     }
 
     if (out_path) {
@@ -1216,6 +1532,31 @@ int main(int argc, char **argv)
         finish();
         close_out();
     }
+
+    // Flush a fragment while a packet is still queued in the interleaver
+    // behind the samples already written for its track. The first fragment
+    // ends on a video sample claiming a duration of ten frames, so the next
+    // fragment's samples are moved past their real dts when written. The
+    // queued video packet must not end the track before them.
+    init_out("frag-end-behind-queued");
+    av_dict_set(&opts, "movflags", "+frag_custom+empty_moov+default_base_moof", 0);
+    init(0, 0);
+    mux_raw(1, 0, audio_duration);
+    mux_raw(0, 0, duration);
+    mux_raw(0, duration, duration);
+    mux_raw(0, 2 * duration, 10 * duration);
+    mux_raw(1, 3675, audio_duration);
+    av_interleaved_write_frame(ctx, NULL);
+    av_write_frame(ctx, NULL);
+    for (int i = 3; i < 7; i++)
+        mux_raw(0, i * duration, duration);
+    mux_raw(1, 9555, audio_duration);
+    mux_raw(0, 7 * duration, duration);
+    av_write_frame(ctx, NULL);
+    finish();
+    close_out();
+
+    test_failed_staged_moof();
 
 end:
     av_free(md5);

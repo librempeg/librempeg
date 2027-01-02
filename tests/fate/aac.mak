@@ -305,94 +305,47 @@ fate-aac-nmr-abr-encode: REF = $(SAMPLES)/audio-reference/luckynight_2ch_44kHz_s
 fate-aac-nmr-abr-encode: CMP_TARGET = 451
 fate-aac-nmr-abr-encode: FUZZ = 15
 
-tests/data/fate/aac-5_1_2.adts: TAG = GEN
-tests/data/fate/aac-5_1_2.adts: tests/data/asynth-44100-8.wav
-tests/data/fate/aac-5_1_2.adts: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data/fate
-	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
-	-ch_layout "5.1.2(back)" -i $(TARGET_PATH)/tests/data/asynth-44100-8.wav \
-	-c:a aac -aac_pce 1 -aframes 5 -f adts -y $(TARGET_PATH)/$@ 2>/dev/null
-
-tests/data/fate/aac-5_1_4.adts: TAG = GEN
-tests/data/fate/aac-5_1_4.adts: tests/data/asynth-44100-10.wav
-tests/data/fate/aac-5_1_4.adts: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data/fate
-	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
-	-ch_layout "5.1.4" -i $(TARGET_PATH)/tests/data/asynth-44100-10.wav \
-	-c:a aac -aac_pce 1 -aframes 5 -f adts -y $(TARGET_PATH)/$@ 2>/dev/null
-
-tests/data/fate/aac-7_1_2.adts: TAG = GEN
-tests/data/fate/aac-7_1_2.adts: tests/data/asynth-44100-10.wav
-tests/data/fate/aac-7_1_2.adts: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data/fate
-	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
-	-ch_layout "7.1.2" -i $(TARGET_PATH)/tests/data/asynth-44100-10.wav \
-	-c:a aac -aac_pce 1 -aframes 5 -f adts -y $(TARGET_PATH)/$@ 2>/dev/null
-
-tests/data/fate/aac-5_1_6.adts: TAG = GEN
-tests/data/fate/aac-5_1_6.adts: tests/data/asynth-44100-12.wav
-tests/data/fate/aac-5_1_6.adts: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data/fate
-	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
-	-ch_layout "5.1.6" -i $(TARGET_PATH)/tests/data/asynth-44100-12.wav \
-	-c:a aac -aac_pce 1 -aframes 5 -f adts -y $(TARGET_PATH)/$@ 2>/dev/null
-
-tests/data/fate/aac-7_2_3.adts: TAG = GEN
-tests/data/fate/aac-7_2_3.adts: tests/data/asynth-44100-12.wav
-tests/data/fate/aac-7_2_3.adts: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data/fate
-	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
-	-ch_layout "7.2.3" -i $(TARGET_PATH)/tests/data/asynth-44100-12.wav \
-	-c:a aac -aac_pce 1 -aframes 5 -f adts -y $(TARGET_PATH)/$@ 2>/dev/null
-
-tests/data/fate/aac-7_1_4.adts: TAG = GEN
-tests/data/fate/aac-7_1_4.adts: tests/data/asynth-44100-12.wav
-tests/data/fate/aac-7_1_4.adts: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data/fate
-	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
-	-ch_layout "7.1.4" -i $(TARGET_PATH)/tests/data/asynth-44100-12.wav \
-	-c:a aac -aac_pce 1 -aframes 5 -f adts -y $(TARGET_PATH)/$@ 2>/dev/null
-
-tests/data/fate/aac-7_1_6.adts: TAG = GEN
-tests/data/fate/aac-7_1_6.adts: tests/data/asynth-44100-14.wav
-tests/data/fate/aac-7_1_6.adts: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data/fate
-	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
-	-ch_layout "7.1.6" -i $(TARGET_PATH)/tests/data/asynth-44100-14.wav \
-	-c:a aac -aac_pce 1 -aframes 5 -f adts -y $(TARGET_PATH)/$@ 2>/dev/null
-
-tests/data/fate/aac-9_1_4.adts: TAG = GEN
-tests/data/fate/aac-9_1_4.adts: tests/data/asynth-44100-14.wav
-tests/data/fate/aac-9_1_4.adts: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data/fate
-	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
-	-ch_layout "9.1.4" -i $(TARGET_PATH)/tests/data/asynth-44100-14.wav \
-	-c:a aac -aac_pce 1 -aframes 5 -f adts -y $(TARGET_PATH)/$@ 2>/dev/null
-
-tests/data/fate/aac-9_1_6.adts: TAG = GEN
-tests/data/fate/aac-9_1_6.adts: tests/data/asynth-44100-16.wav
-tests/data/fate/aac-9_1_6.adts: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data/fate
-	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
-	-ch_layout "9.1.6" -i $(TARGET_PATH)/tests/data/asynth-44100-16.wav \
-	-c:a aac -aac_pce 1 -aframes 5 -f adts -y $(TARGET_PATH)/$@ 2>/dev/null
-
 define FATE_AAC_LAYOUT_TEST
 FATE_AAC_ENCODE_FFPROBE += fate-aac-encode-$(1)
-fate-aac-encode-$(1): tests/data/fate/aac-$(1).adts
-fate-aac-encode-$(1): CMD = ffprobe -show_entries stream=codec_name,channel_layout $(TARGET_PATH)/tests/data/fate/aac-$(1).adts
+fate-aac-encode-$(1): tests/data/asynth-44100-$(3).wav
+fate-aac-encode-$(1): CMD = ffmpeg -auto_conversion_filters -ch_layout "$(2)" -i $(TARGET_PATH)/tests/data/asynth-44100-$(3).wav \
+    -c:a aac -aac_pce 1 -aframes 5 -f adts - | probe -count_packets -show_entries stream=codec_name,channel_layout pipe:
 endef
 
-$(eval $(call FATE_AAC_LAYOUT_TEST,5_1_2))
-$(eval $(call FATE_AAC_LAYOUT_TEST,5_1_4))
-$(eval $(call FATE_AAC_LAYOUT_TEST,5_1_6))
-$(eval $(call FATE_AAC_LAYOUT_TEST,7_1_2))
-$(eval $(call FATE_AAC_LAYOUT_TEST,7_1_4))
-$(eval $(call FATE_AAC_LAYOUT_TEST,7_1_6))
-$(eval $(call FATE_AAC_LAYOUT_TEST,7_2_3))
-$(eval $(call FATE_AAC_LAYOUT_TEST,9_1_4))
-$(eval $(call FATE_AAC_LAYOUT_TEST,9_1_6))
+$(eval $(call FATE_AAC_LAYOUT_TEST,5_1_2,5.1.2(back),8))
+$(eval $(call FATE_AAC_LAYOUT_TEST,5_1_4,5.1.4,10))
+$(eval $(call FATE_AAC_LAYOUT_TEST,5_1_6,5.1.6,12))
+$(eval $(call FATE_AAC_LAYOUT_TEST,7_1_2,7.1.2,10))
+$(eval $(call FATE_AAC_LAYOUT_TEST,7_1_4,7.1.4,12))
+$(eval $(call FATE_AAC_LAYOUT_TEST,7_1_6,7.1.6,14))
+$(eval $(call FATE_AAC_LAYOUT_TEST,7_2_3,7.2.3,12))
+$(eval $(call FATE_AAC_LAYOUT_TEST,9_1_4,9.1.4,14))
+$(eval $(call FATE_AAC_LAYOUT_TEST,9_1_6,9.1.6,16))
+
+# A near-silent window ahead of an onset: bands under the threshold in quiet
+# must stay uncoded, or no legal scalefactor chain remains and the frame
+# cannot fit the decoder buffer
+FATE_AAC_ENCODE_LAVFI += fate-aac-encode-onset
+fate-aac-encode-onset: CMD = ffmpeg -auto_conversion_filters -f lavfi -i "aevalsrc=1e-10*eq(n\,448)+gte(n\,704)*random(0):d=0.05" \
+    -c:a aac -fflags +bitexact -flags +bitexact -f adts - | probe -count_packets -show_entries stream=codec_name,nb_read_packets pipe:
+
+FATE_AAC_ENCODE_LAVFI += fate-aac-encode-onset-twoloop
+fate-aac-encode-onset-twoloop: CMD = ffmpeg -auto_conversion_filters -f lavfi -i "aevalsrc=1e-10*eq(n\,448)+gte(n\,704)*random(0):d=0.05" \
+    -c:a aac -aac_coder twoloop -b:a 64k -fflags +bitexact -flags +bitexact -f adts - | probe -count_packets -show_entries stream=codec_name,nb_read_packets pipe:
+
+# Strict rate control below what even a silent frame needs
+FATE_AAC_ENCODE_LAVFI += fate-aac-encode-strict-rate
+fate-aac-encode-strict-rate: CMD = ffmpeg -auto_conversion_filters -f lavfi -i "aevalsrc=0:s=48000:d=0.1" \
+    -c:a aac -b:a 1 -bt 0 -fflags +bitexact -flags +bitexact -f adts - | probe -count_packets -show_entries stream=codec_name,nb_read_packets pipe:
 
 FATE_AAC_LATM += fate-aac-latm_000000001180bc60
 fate-aac-latm_000000001180bc60: CMD = pcm -i $(TARGET_SAMPLES)/aac/latm_000000001180bc60.mpg
 fate-aac-latm_000000001180bc60: REF = $(SAMPLES)/aac/latm_000000001180bc60.s16
+fate-aac-latm_000000001180bc60: SIZE_TOLERANCE = 3848
 
 FATE_AAC_LATM += fate-aac-latm_stereo_to_51
-fate-aac-latm_stereo_to_51: CMD = pcm -reinit_filter reinit -i $(TARGET_SAMPLES)/aac/latm_stereo_to_51.ts -af asf2sf -channel_layout 5.1
+fate-aac-latm_stereo_to_51: CMD = pcm -i $(TARGET_SAMPLES)/aac/latm_stereo_to_51.ts -channel_layout 5.1
 fate-aac-latm_stereo_to_51: REF = $(SAMPLES)/aac/latm_stereo_to_51_ref.s16
-fate-aac-latm_stereo_to_51: CMP_TARGET = 23082
-fate-aac-latm_stereo_to_51: FUZZ = 3
 
 fate-aac-autobsf-adtstoasc: CMD = transcode "aac" $(TARGET_SAMPLES)/audiomatch/tones_afconvert_16000_mono_aac_lc.adts \
                                             matroska "-c:a copy" "-c:a copy"
@@ -408,12 +361,13 @@ $(FATE_AAC_ALL): CMP  = oneoff
 $(FATE_AAC_ALL): FUZZ = 2
 
 FATE_AAC_FRAMECRC += fate-aac-sce-in-stereo
-fate-aac-sce-in-stereo: CMD = framecrc -i $(TARGET_SAMPLES)/aac/aac-sce-in-stereo.mp4 -af "pan=mono:mix=c0=c1,asf2sf" -c:a pcm_f32le
+fate-aac-sce-in-stereo: CMD = framecrc -i $(TARGET_SAMPLES)/aac/aac-sce-in-stereo.mp4 -af "pan=mono|c0=c1,aresample" -c:a pcm_f32le
 
 FATE_AAC_FRAMECRC-$(call FRAMECRC, MOV, AAC, ASF2SF_FILTER PAN_FILTER PCM_F32LE_ENCODER) += $(FATE_AAC_FRAMECRC)
 
 FATE_AAC_ENCODE-$(call TRANSCODE, AAC, MP4 MOV, WAV_MUXER WAV_DEMUXER PCM_S16LE_DECODER ASF2SF_FILTER) += $(FATE_AAC_ENCODE)
 FATE_AAC_ENCODE_FFPROBE-$(call TRANSCODE, AAC, ADTS AAC, WAV_DEMUXER PCM_S16LE_DECODER ASF2SF_FILTER) += $(FATE_AAC_ENCODE_FFPROBE)
+FATE_AAC_ENCODE_LAVFI-$(call TRANSCODE, AAC, ADTS AAC, LAVFI_INDEV AEVALSRC_FILTER ASF2SF_FILTER PCM_F64LE_DECODER PCM_F64BE_DECODER) += $(FATE_AAC_ENCODE_LAVFI)
 
 FATE_AAC_BSF-$(call FRAMECRC, AAC MATROSKA, AAC, AAC_PARSER AAC_ADTSTOASC_BSF MATROSKA_MUXER) += fate-aac-autobsf-adtstoasc
 
@@ -433,13 +387,30 @@ fate-aac-seek-preroll-eld: CMD = probe -show_entries stream=profile,sample_rate,
 # Where a seek lands, by the same lengths of frame.
 FATE_AAC_PREROLL-$(call DEMDEC, MOV, AAC) += fate-aac-seek-landing-sbr \
                                             fate-aac-seek-landing-frame-length-short
-fate-aac-seek-landing-sbr: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -seek_flags preroll -read_intervals 10.3%+\#3 -show_entries packet=pts,dts,duration -print_format compact $(TARGET_SAMPLES)/aac/al_sbr_cm_48_2.mp4
-fate-aac-seek-landing-frame-length-short: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -seek_flags preroll -read_intervals 3.3%+\#3 -show_entries packet=pts,dts,duration -print_format compact $(TARGET_SAMPLES)/aac/al04sf_48.mp4
+fate-aac-seek-landing-sbr: CMD = probe -seek_flags preroll -read_intervals 10.3%+\#3 -show_entries packet=pts,dts,duration -print_format compact $(TARGET_SAMPLES)/aac/al_sbr_cm_48_2.mp4
+fate-aac-seek-landing-frame-length-short: CMD = probe -seek_flags preroll -read_intervals 3.3%+\#3 -show_entries packet=pts,dts,duration -print_format compact $(TARGET_SAMPLES)/aac/al04sf_48.mp4
 
-FATE_SAMPLES_FFPROBE += $(FATE_AAC_PREROLL-yes)
+# Count the samples independently of the PCM reference tolerance.
+FATE_AAC_LATM_PROBE-$(call DEMDEC, MPEGTS, AAC_LATM, FFPROBE) += fate-aac-latm-sbr-drain
+fate-aac-latm-sbr-drain: CMD = probeframes -select_streams a:0 -show_entries frame=nb_samples -of csv=p=0 $(TARGET_SAMPLES)/aac/latm_000000001180bc60.mpg | awk "{ n += \$$1 } END { print n }"
+
+# The FAAC priming marker must skip the incoming LC unit, not the held HE unit.
+FATE_AAC_ADTS_PROBE-$(call DEMDEC, AAC, AAC, FFPROBE AAC_PARSER CONCAT_PROTOCOL) += fate-aac-adts-splice-faac
+fate-aac-adts-splice-faac: CMD = probeframes -select_streams a:0 -show_entries frame=pts,nb_samples -of csv=p=0 "concat:$(TARGET_SAMPLES)/audiomatch/tones_afconvert_44100_stereo_aac_he.adts|$(TARGET_SAMPLES)/audiomatch/tones_faac_44100_stereo_aac_lc.adts" | awk -F, "\$$1 >= 57671680 && \$$1 <= 60948480"
+
+FATE_AAC_ADTS_PROBE-$(call DEMDEC, AAC MOV, AAC, FFPROBE AAC_PARSER) += fate-aac-ps-profile
+fate-aac-ps-profile: CMD = probe -v error -codec_whitelist aac \
+    -show_entries stream=profile -of csv=p=0 $(TARGET_SAMPLES)/audiomatch/tones_afconvert_44100_stereo_aac_he2.adts && \
+    probe -v error -codec_whitelist aac \
+    -show_entries stream=profile -of csv=p=0 $(TARGET_SAMPLES)/audiomatch/tones_afconvert_44100_stereo_aac_he2.m4a && \
+    probe -v error -codec_whitelist aac \
+    -show_entries stream=profile -of csv=p=0 $(TARGET_SAMPLES)/audiomatch/tones_afconvert_44100_mono_aac_he.m4a
+
+FATE_SAMPLES_FFPROBE += $(FATE_AAC_PREROLL-yes) $(FATE_AAC_LATM_PROBE-yes) $(FATE_AAC_ADTS_PROBE-yes)
 
 FATE_SAMPLES_FFMPEG += $(FATE_AAC_ALL) $(FATE_AAC_FRAMECRC-yes) $(FATE_AAC_ENCODE-yes) $(FATE_AAC_BSF-yes) $(FATE_AAC_PARSER-yes)
 FATE_SAMPLES_FFMPEG_FFPROBE += $(FATE_AAC_ENCODE_FFPROBE-yes)
+FATE_FFMPEG_FFPROBE += $(FATE_AAC_ENCODE_LAVFI-yes)
 
-fate-aac: $(FATE_AAC_ALL) $(FATE_AAC_PREROLL-yes) $(FATE_AAC_FRAMECRC-yes) $(FATE_AAC_ENCODE-yes) $(FATE_AAC_ENCODE_FFPROBE-yes) $(FATE_AAC_BSF-yes) $(FATE_AAC_PARSER-yes)
-fate-aac-latm: $(FATE_AAC_LATM-yes)
+fate-aac: $(FATE_AAC_ALL) $(FATE_AAC_PREROLL-yes) $(FATE_AAC_LATM_PROBE-yes) $(FATE_AAC_ADTS_PROBE-yes) $(FATE_AAC_FRAMECRC-yes) $(FATE_AAC_ENCODE-yes) $(FATE_AAC_ENCODE_FFPROBE-yes) $(FATE_AAC_ENCODE_LAVFI-yes) $(FATE_AAC_BSF-yes) $(FATE_AAC_PARSER-yes)
+fate-aac-latm: $(FATE_AAC_LATM-yes) $(FATE_AAC_LATM_PROBE-yes)

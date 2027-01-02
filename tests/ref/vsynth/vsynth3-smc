@@ -1,4 +1,4 @@
-42ea1665e5e5464a109699364a453d2d *tests/data/fate/vsynth3-smc.mov
+713215ef67b08e06842ee0f9f6b17256 *tests/data/fate/vsynth3-smc.mov
 65521 tests/data/fate/vsynth3-smc.mov
 fa6042492a3116c1ae9a32b487caa677 *tests/data/fate/vsynth3-smc.out.rawvideo
 stddev:    8.88 PSNR: 29.16 MAXDIFF:   51 bytes:    86700/    86700

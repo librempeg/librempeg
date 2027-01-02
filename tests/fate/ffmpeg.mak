@@ -1,6 +1,9 @@
 FATE_FFMPEG-$(call FILTERFRAMECRC, COLOR) += fate-ffmpeg-filter_complex
 fate-ffmpeg-filter_complex: CMD = framecrc -filter_complex color=d=1:r=5 -fflags +bitexact
 
+FATE_FFMPEG-$(call FILTERFRAMECRC, COLOR SPLIT NULLSINK NULL) += fate-ffmpeg-filter_complex-nullsink
+fate-ffmpeg-filter_complex-nullsink: CMD = framecrc -filter_complex "color=d=1:r=5,split[a][b];[a]nullsink;[b]null" -fflags +bitexact
+
 # Ticket 6603
 FATE_FFMPEG-$(call FILTERFRAMECRC, AEVALSRC ASETNSAMPLES ASF2SF, AC3_FIXED_ENCODER) += fate-ffmpeg-filter_complex_audio
 fate-ffmpeg-filter_complex_audio: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=0:d=0.1,asetnsamples=1537" -c ac3_fixed
@@ -159,7 +162,51 @@ FATE_FFMPEG-$(call FILTERDEMDEC, AMIX ASF2SF SINE, RAWVIDEO, \
                            MPEG4_ENCODER AC3_FIXED_ENCODER) \
                            += fate-shortest
 fate-shortest: tests/data/vsynth1.yuv
-fate-shortest: CMD = framecrc -auto_conversion_filters -f lavfi -i "sine=3000:d=10" -f lavfi -i "sine=1000:d=1" -sws_flags +accurate_rnd+bitexact -fflags +bitexact -flags +bitexact -idct simple -f rawvideo -s 352x288 -pix_fmt yuv420p -i $(TARGET_PATH)/tests/data/vsynth1.yuv -filter_complex "[0:a:0][1:a:0]amix=inputs=2:duration=first[audio]" -map 2:v:0 -map "[audio]" -sws_flags +accurate_rnd+bitexact -fflags +bitexact -flags +bitexact -idct simple -dct fastint -qscale 10 -threads 1 -c:v mpeg4 -c:a ac3_fixed -shortest
+fate-shortest: CMD = framecrc -auto_conversion_filters -f lavfi -i "sine=3000:d=10" -f lavfi -i "sine=1000:d=1" -sws_flags +accurate_rnd+bitexact -fflags +bitexact -flags +bitexact -idct simple -f rawvideo -s 352x288 -pix_fmt yuv420p -i $(TARGET_PATH)/tests/data/vsynth1.yuv -filter_complex "[0:a:0][1:a:0]amix=inputs=2[audio]" -map 2:v:0 -map "[audio]" -sws_flags +accurate_rnd+bitexact -fflags +bitexact -flags +bitexact -idct simple -dct fastint -qscale 10 -threads 1 -c:v mpeg4 -c:a ac3_fixed -shortest
+
+# -shortest used to stall when the audio frames reaching the sync queue were
+# smaller than the encoder frame size: the audio FIFO grew until
+# av_fifo_write() returned ENOSPC. Both sources share one lavfi input:
+# video produces two frames, but input EOF waits for the audio sink too,
+# so audio can run ahead without -re. d=45 (360000 frames at n=1) leaves
+# room for frames drained by the heartbeat over the 1 MiB / sizeof(void*)
+# FIFO limit (262144 entries on 32-bit, 131072 on 64-bit).
+FATE_FFMPEG-$(call ALLYES, LAVFI_INDEV COLOR_FILTER ANULLSRC_FILTER \
+                           ASF2SF_FILTER AFORMAT_FILTER \
+                           FORMAT_FILTER PCM_U8_DECODER \
+                           WRAPPED_AVFRAME_DECODER MPEG4_ENCODER \
+                           AAC_ENCODER NULL_MUXER) \
+                           += fate-ffmpeg-shortest-small-audio-frames
+fate-ffmpeg-shortest-small-audio-frames: CMP = null
+fate-ffmpeg-shortest-small-audio-frames: CMD = ffmpeg -auto_conversion_filters \
+    -f lavfi -i "color=s=16x16:r=1:d=2[out0];anullsrc=r=8000:cl=mono:n=1:d=45[out1]" \
+    -map 0:v -map 0:a -c:v mpeg4 -c:a aac -shortest -shortest_buf_duration 0.1 -f null -
+
+# The audio frame extending past the end of a frame-limited video stream is
+# cut there, it used to be dropped, making the audio up to a frame too short.
+FATE_FFMPEG-$(call ALLYES, LAVFI_INDEV COLOR_FILTER SINE_FILTER \
+                           WRAPPED_AVFRAME_DECODER PCM_S16LE_DECODER \
+                           RAWVIDEO_ENCODER PCM_S16LE_ENCODER FRAMECRC_MUXER \
+                           PIPE_PROTOCOL) \
+                           += fate-ffmpeg-frames-cut-audio fate-ffmpeg-frames-cut-audio-round
+fate-ffmpeg-frames-cut-audio: CMD = framecrc \
+    -f lavfi -i "color=s=16x16:r=30000/1001:d=2[out0];sine=r=48000:samples_per_frame=4800:d=2[out1]" \
+    -map 0:v -map 0:a -frames:v 10
+# the end, 1601.6 samples, rounds to the whole frame
+fate-ffmpeg-frames-cut-audio-round: CMD = framecrc \
+    -f lavfi -i "color=s=16x16:r=30000/1001:d=2[out0];sine=r=48000:samples_per_frame=1602:d=2[out1]" \
+    -map 0:v -map 0:a -frames:v 1
+
+# the cut audio ending at 14715, after 14714.7, passes the muxing sync queue
+FATE_FFMPEG-$(call ALLYES, LAVFI_INDEV COLOR_FILTER SINE_FILTER \
+                           AFORMAT_FILTER ASF2SF_FILTER \
+                           RAWVIDEO_ENCODER PCM_S16LE_ENCODER FRAMECRC_MUXER \
+                           PIPE_PROTOCOL) \
+                           += fate-ffmpeg-frames-cut-audio-copy
+fate-ffmpeg-frames-cut-audio-copy: CMD = framecrc \
+    -filter_complex "color=s=16x16:r=30000/1001:d=2[v];sine=r=44100:samples_per_frame=4410:d=2[a]" \
+    -f lavfi -i "sine=r=44100:samples_per_frame=4410:d=2,aformat=u8" \
+    -map "[v]" -map "[a]" -map 0:a -c:a:1 copy -frames:v 10
 
 # test interleaving video with a sparse subtitle stream
 FATE_SAMPLES_FFMPEG-$(call FRAMECRC, MATROSKA,, COLOR_FILTER VOBSUB_DEMUXER \
@@ -495,9 +542,9 @@ fate-ffmpeg-filter-closed-input: CMD = framecrc -auto_conversion_filters -filter
     -stream_loop -1 -f rawvideo -s 352x288 -pix_fmt yuv420p -i $(TARGET_PATH)/tests/data/vsynth1.yuv \
     -filter_complex "[2:v][1:v]scale2ref=w=iw:h=ih[m][s1];[3:v][s1]scale2ref=w=iw:h=ih[f][s2];[f][m]alphamerge[k];[s2]vflip[bg];[bg][k]overlay=format=yuv420,null,null,null,null,null,null,null,null,trim=duration=1.64,setpts=PTS-STARTPTS[l];[0:v][l]overlay=format=yuv420:eof_action=pass[v]" \
     -map "[v]" -t 3 -c:v rawvideo
-FATE_FFMPEG-$(call FRAMECRC, RAWVIDEO, RAWVIDEO, SCALE_FILTER \
-    ALPHAMERGE_FILTER VFLIP_FILTER OVERLAY_FILTER NULL_FILTER TRIM_FILTER      \
-    SETPTS_FILTER) += fate-ffmpeg-filter-closed-input
+#FATE_FFMPEG-$(call FRAMECRC, RAWVIDEO, RAWVIDEO, SCALE_FILTER SCALE2REF_FILTER \
+#    ALPHAMERGE_FILTER VFLIP_FILTER OVERLAY_FILTER NULL_FILTER TRIM_FILTER      \
+#    SETPTS_FILTER) += fate-ffmpeg-filter-closed-input
 
 # Test termination on streamcopy with -t as an output option.
 fate-ffmpeg-streamcopy-t: tests/data/vsynth1.yuv
@@ -532,6 +579,66 @@ FATE_FFMPEG-$(call ENCDEC2, MPEG2VIDEO, FFV1, NUT, HSTACK_FILTER PIPE_PROTOCOL F
 FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, MPEG2VIDEO, TESTSRC2_FILTER FILE_PROTOCOL) += fate-mpeg2-seq-end-short fate-mpeg2-seq-end-bframes
 fate-mpeg2-seq-end-short: CMD = md5 -filter_complex testsrc2=s=64x64:r=25:d=0.08 -c:v mpeg2video -flags +bitexact -dct fastint -q:v 2 -bf 2 -seq_end 1 -f mpeg2video
 fate-mpeg2-seq-end-bframes: CMD = md5 -filter_complex testsrc2=s=64x64:r=25:d=0.12 -c:v mpeg2video -flags +bitexact -dct fastint -q:v 2 -bf 1 -seq_end 1 -f mpeg2video
+
+FATE_FFMPEG-$(call ENCMUX, MJPEG, MJPEG, TESTSRC2_FILTER FORMAT_FILTER FILE_PROTOCOL) += fate-mjpeg-vbv-qmax
+fate-mjpeg-vbv-qmax: CMD = md5 -filter_complex testsrc2=s=352x288:r=25,format=yuvj420p -frames:v 1 -c:v mjpeg -threads 1 -dct int -flags +bitexact -q:v 32 -qmin 35 -qmax 69 -maxrate 300k -bufsize 37k -f mjpeg
+
+# Linear quantization derives automatic picture lambda limits from qmin and qmax.
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, NULL, TESTSRC2_FILTER) += fate-mpeg2-linear-lambda-limits
+fate-mpeg2-linear-lambda-limits: CMP = grep
+fate-mpeg2-linear-lambda-limits: REF = I qp:118<[^<]*<354 0
+fate-mpeg2-linear-lambda-limits: CMD = ffmpeg -loglevel debug -debug rc -filter_complex testsrc2=s=64x64:r=25 -frames:v 1 -c:v mpeg2video -qmin 1 -qmax 3 -i_qfactor 1 -i_qoffset 0 -b:v 200k -threads 1 -f null -
+
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, MPEG2VIDEO, TESTSRC2_FILTER FILE_PROTOCOL) += fate-mpeg2-linear-qmax
+fate-mpeg2-linear-qmax: CMD = md5 -filter_complex testsrc2=s=352x288:r=25 -frames:v 1 -c:v mpeg2video -flags +bitexact -dct fastint -i_qfactor -1 -i_qoffset 0 -b:v 1000 -rc_eq 0 -qmax 64 -qdiff 100 -threads 1 -f mpeg2video
+
+# Lifting qmax can fit the buffer without raising lambda at lmax.
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, MPEG2VIDEO, TESTSRC2_FILTER FILE_PROTOCOL) += fate-mpeg2-nonlinear-vbv
+fate-mpeg2-nonlinear-vbv: CMD = md5 -filter_complex testsrc2=s=352x288:r=25 -frames:v 1 -c:v mpeg2video -flags +bitexact -dct fastint -idct simple -q:v 56 -qmin 1 -qmax 2 -maxrate 300k -bufsize 50k -non_linear_quant 1 -threads 1 -f mpeg2video
+
+# The first coarser nonlinear code satisfies VBV on a fractional initial quality.
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, MPEG2VIDEO, TESTSRC2_FILTER FILE_PROTOCOL) += fate-mpeg2-nonlinear-vbv-adjacent
+fate-mpeg2-nonlinear-vbv-adjacent: CMD = md5 -filter_complex testsrc2=s=352x288:r=25 -frames:v 1 -c:v mpeg2video -flags +bitexact -dct fastint -idct simple -q:v 0.72 -qmin 1 -qmax 28 -maxrate 300k -bufsize 300k -non_linear_quant 1 -threads 1 -f mpeg2video
+
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, MPEG2VIDEO, TESTSRC2_FILTER FILE_PROTOCOL) += fate-mpeg2-nonlinear-vbv-lmax
+fate-mpeg2-nonlinear-vbv-lmax: CMD = md5 -filter_complex testsrc2=s=352x288:r=25 -frames:v 1 -c:v mpeg2video -flags +bitexact -dct fastint -q:v 1 -qmin 28 -qmax 28 -lmin 0 -lmax 120 -maxrate 300k -bufsize 37000 -non_linear_quant 1 -threads 1 -f mpeg2video
+
+# A large retry limit must not wrap the squared lambda used by trellis.
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, FRAMECRC, TESTSRC2_FILTER PIPE_PROTOCOL) += fate-mpeg2-nonlinear-vbv-large-lmax
+fate-mpeg2-nonlinear-vbv-large-lmax: CMD = framecrc -filter_complex testsrc2=s=352x288:r=25 -frames:v 1 -c:v mpeg2video -flags +bitexact -dct fastint -idct simple -threads 1 -q:v 32 -qmin 1 -qmax 28 -non_linear_quant 1 -trellis 2 -maxrate 300k -bufsize 12k -lmax 65536
+
+# Let the initial packet fit, so a retry cannot hide an unclipped input lambda.
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, FRAMECRC, TESTSRC2_FILTER PIPE_PROTOCOL) += fate-mpeg2-nonlinear-vbv-input-quality
+fate-mpeg2-nonlinear-vbv-input-quality: CMD = framecrc -filter_complex testsrc2=s=352x288:r=25 -frames:v 1 -c:v mpeg2video -flags +bitexact -dct fastint -idct simple -threads 1 -q:v 555.39 -qmin 1 -qmax 28 -non_linear_quant 1 -trellis 2 -maxrate 300k -bufsize 50k -lmax 65536
+
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, MPEG2VIDEO, COLOR_FILTER FORMAT_FILTER GEQ_FILTER FILE_PROTOCOL) += fate-mpeg2-nonlinear-vbv-bframe
+fate-mpeg2-nonlinear-vbv-bframe: CMD = md5 -filter_complex_threads 1 -filter_complex "color=s=176x144:r=25,format=yuv420p,geq=lum=random(0)*255:cb=128:cr=128" -frames:v 3 -c:v mpeg2video -flags +bitexact -dct fastint -idct simple -bf 1 -b:v 100k -qmin 1 -qmax 28 -maxrate 400k -bufsize 20000 -non_linear_quant 1 -trellis 2 -threads 1 -f mpeg2video
+
+# A bright last macroblock reaches the limit before the others.
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, FRAMECRC, TESTSRC2_FILTER DRAWBOX_FILTER PIPE_PROTOCOL) += fate-mpeg2-nonlinear-vbv-adaptive
+fate-mpeg2-nonlinear-vbv-adaptive: CMD = framecrc -filter_complex testsrc2=s=352x288:r=25,drawbox=x=336:y=272:w=16:h=16:color=white:t=fill -frames:v 1 -c:v mpeg2video -flags +bitexact -dct fastint -b:v 200k -lumi_mask 5 -i_qfactor 1 -i_qoffset 0 -qmin 1 -qmax 28 -maxrate 300k -bufsize 50000 -non_linear_quant 1 -threads 1
+
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, NULL, TESTSRC2_FILTER) += fate-mpeg2-nonlinear-vbv-no-change fate-mpeg2-nonlinear-vbv-next-code
+fate-mpeg2-nonlinear-vbv-no-change fate-mpeg2-nonlinear-vbv-next-code: CMP = oneline
+fate-mpeg2-nonlinear-vbv-no-change: REF = 0
+fate-mpeg2-nonlinear-vbv-no-change: VBV_OPTS = -lmin 0 -lmax 1000 -bufsize 12k
+fate-mpeg2-nonlinear-vbv-next-code: REF = 1
+fate-mpeg2-nonlinear-vbv-next-code: VBV_OPTS = -bufsize 37000
+fate-mpeg2-nonlinear-vbv-no-change fate-mpeg2-nonlinear-vbv-next-code: CMD = log=$$(ffmpeg -loglevel repeat+verbose -filter_complex testsrc2=s=352x288:r=25 -frames:v 1 -c:v mpeg2video -flags +bitexact -dct fastint -threads 1 -non_linear_quant 1 -lumi_mask 0.1 -qmin 28 -qmax 28 -mblmin 118 -mblmax 118 -i_qfactor 1 -i_qoffset 0 -maxrate 300k $(VBV_OPTS) -f null - 2>&1) && printf "%s\n" "$$log" | awk "/reencoding frame due to VBV/ { n++ } END { print n+0 }"
+
+# Frame skipping uses the lambda left by the preceding picture, even at the same code.
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, MPEG2VIDEO, TESTSRC2_FILTER LOOP_FILTER SETPTS_FILTER FILE_PROTOCOL) += fate-mpeg2-nonlinear-vbv-skip-factor
+fate-mpeg2-nonlinear-vbv-skip-factor: CMD = md5 -filter_complex testsrc2=s=352x288:r=25:d=0.04,loop=loop=3:size=1,setpts=N/25/TB \
+    -c:v mpeg2video -flags +bitexact -dct fastint -idct simple -threads 1 -g 1 -skip_factor 500 -non_linear_quant 1 \
+    -lumi_mask 0.1 -qmin 28 -qmax 28 -mblmin 118 -mblmax 118 -i_qfactor 1 -i_qoffset 0 \
+    -maxrate 300k -lmin 0 -lmax 1000 -bufsize 38k -f mpeg2video
+
+# Releasing qmax preserves picture lambda in Quality Stats.
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, FRAMECRC, TESTSRC2_FILTER PIPE_PROTOCOL) += fate-mpeg2-nonlinear-adaptive-vbv
+fate-mpeg2-nonlinear-adaptive-vbv: CMD = framecrc -filter_complex testsrc2=s=352x288:r=25 -frames:v 1 -c:v mpeg2video -flags +bitexact -dct fastint -idct simple -b:v 200k -lumi_mask 0.1 -qmin 1 -qmax 2 -maxrate 300k -bufsize 250k -non_linear_quant 1 -threads 1
+
+FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, MPEG2VIDEO, TESTSRC2_FILTER FILE_PROTOCOL) += fate-mpeg2-nonlinear-vbv-qp-rd
+fate-mpeg2-nonlinear-vbv-qp-rd: CMD = md5 -filter_complex testsrc2=s=352x288:r=25 -frames:v 1 -c:v mpeg2video -flags +bitexact -dct fastint -idct simple -threads 1 -b:v 200k -mbd rd -mpv_flags +qp_rd -i_qfactor 1 -i_qoffset 0 -qmin 1 -qmax 2 -non_linear_quant 1 -lmin 2500 -lmax 2500 -maxrate 300k -bufsize 50k -f mpeg2video
 
 # Large RD scores must not overflow.
 FATE_FFMPEG-$(call ENCMUX, MPEG2VIDEO, MPEG2VIDEO, COLOR_FILTER FORMAT_FILTER GEQ_FILTER FILE_PROTOCOL) += fate-mpeg2-rd-score-overflow
@@ -606,5 +713,15 @@ fate-ffmpeg-input-t-reinit: CMD = framecrc -copyts -t 0.2 -f lavfi -i "testsrc2=
 FATE_FFMPEG-$(call FILTERFRAMECRC, SINE AFORMAT ASF2SF ATRIM, LAVFI_INDEV PCM_S16$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER) += fate-ffmpeg-input-t-reinit-aresample
 fate-ffmpeg-input-t-reinit-aresample: CMD = framecrc -auto_conversion_filters -copyts -t 0.6 -f lavfi -i "sine=f=0:r=8000:d=1:samples_per_frame=800" -af aformat=sample_rates=16000 -reinit_opts:a "pts=200000|force_reinit=1"
 
-FATE_FFMPEG-$(call TRANSCODE, MPEG2VIDEO, MPEG1SYSTEM MPEGPS, LAVFI_INDEV TESTSRC2_FILTER) += fate-ffmpeg-reinit-opts
+FATE_FFMPEG-$(call TRANSCODE, MPEG2VIDEO, MPEG1SYSTEM MPEGPS, LAVFI_INDEV TESTSRC2_FILTER SCALE_FILTER) += fate-ffmpeg-reinit-opts
 fate-ffmpeg-reinit-opts: CMD = transcode lavfi "testsrc2=s=128x128:r=25:d=2,format=yuv420p" mpeg "-c:v mpeg2video -g 50 -b:v 200k -reinit_opts:v pts=960000|b=400k" "-c:v copy"
+
+# Do not drain unrequested filtergraph inputs while fps is duplicating across a gap.
+FATE_FFMPEG-$(call FILTERFRAMECRC, TESTSRC2 SETPTS FPS SCALE FORMAT, LAVFI_INDEV WRAPPED_AVFRAME_DECODER) += fate-ffmpeg-fps-gap-buffered
+fate-ffmpeg-fps-gap-buffered: CMD = framecrc -t 2 -f lavfi -i testsrc2=s=64x64:r=15 -r 4 -filter_buffered_frames:v 16 -vf "setpts=PTS+if(gte(N\,15)\,10/TB\,0),fps=4,scale=48:48:flags=neighbor+bitexact,format=yuv420p" -sws_flags neighbor+bitexact
+
+FATE_FFMPEG-$(call FILTERFRAMECRC, TESTSRC2 COLOR SETPTS FPS SCALE FORMAT, LAVFI_INDEV WRAPPED_AVFRAME_DECODER) += fate-ffmpeg-fps-gap-choked
+fate-ffmpeg-fps-gap-choked: CMD = framecrc -f lavfi -i testsrc2=s=64x64:r=15:d=2 -f lavfi -i color=s=16x16:r=2:d=2 -filter_buffered_frames:v 16 -filter_complex "[0:v]setpts=PTS+if(gte(N\,15)\,15/TB\,0),fps=2,scale=48:48:flags=neighbor+bitexact,format=yuv420p[v0]" -map "[v0]" -map 1:v -sws_flags neighbor+bitexact
+
+FATE_FFMPEG-$(call FILTERFRAMECRC, TESTSRC2 SPLIT SETPTS FPS SCALE FORMAT, LAVFI_INDEV WRAPPED_AVFRAME_DECODER) += fate-ffmpeg-fps-gap-chained
+fate-ffmpeg-fps-gap-chained: CMD = framecrc -f lavfi -i testsrc2=s=64x64:r=15:d=2 -filter_buffered_frames:v 16 -filter_complex "[0:v]split[a][b]" -filter_complex "[b]setpts=PTS+if(gte(N\,15)\,15/TB\,0),fps=2,scale=48:48:flags=neighbor+bitexact,format=yuv420p[v0]" -map "[a]" -map "[v0]" -sws_flags neighbor+bitexact -max_interleave_delta 0

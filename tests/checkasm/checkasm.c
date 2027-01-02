@@ -308,6 +308,9 @@ static const CheckasmTest tests[] = {
         { "vf_sobel", checkasm_check_vf_sobel },
     #endif
 #endif
+#if CONFIG_SWRESAMPLE
+    { "swri_audio_convert", checkasm_check_swri_audio_convert },
+#endif
 #if CONFIG_SWSCALE
     { "sw_gbrp", checkasm_check_sw_gbrp },
     { "sw_range_convert", checkasm_check_sw_range_convert },

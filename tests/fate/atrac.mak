@@ -30,7 +30,6 @@ fate-atrac3p-1: REF = $(SAMPLES)/atrac3p/at3p_sample1.pcm
 FATE_ATRAC3P += fate-atrac3p-2
 fate-atrac3p-2: CMD = pcm -i $(TARGET_SAMPLES)/atrac3p/sonateno14op27-2-cut.aa3
 fate-atrac3p-2: REF = $(SAMPLES)/atrac3p/sonateno14op27-2-cut.pcm
-fate-atrac3p-2: FUZZ = 394
 
 FATE_ATRAC3P-$(call PCM, OMA, ATRAC3P, ASF2SF_FILTER) += $(FATE_ATRAC3P)
 

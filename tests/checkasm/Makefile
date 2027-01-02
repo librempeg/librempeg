@@ -91,6 +91,9 @@ AVFILTEROBJS-$(CONFIG_SOBEL_FILTER)      += vf_convolution.o
 
 CHECKASMOBJS-$(CONFIG_AVFILTER) += $(AVFILTEROBJS-yes)
 
+# swresample tests
+CHECKASMOBJS-$(CONFIG_SWRESAMPLE) += swri_audio_convert.o
+
 # swscale tests
 SWSCALEOBJS                             += sw_gbrp.o            \
                                            sw_ops.o             \

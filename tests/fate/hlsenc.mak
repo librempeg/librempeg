@@ -359,14 +359,14 @@ fate-hls-fmp4-big-init: CMD = framecrc -i $(TARGET_PATH)/tests/data/hls_fmp4_big
 tests/data/hls_sched_v.mkv: TAG = GEN
 tests/data/hls_sched_v.mkv: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data
 	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
-	-f lavfi -i "testsrc2=size=128x72:rate=24:d=180" \
+	-filter_complex "testsrc2=size=128x72:rate=24:d=180" \
 	-c:v mpeg4 -g 500 -flags +bitexact \
 	-an -y $(TARGET_PATH)/tests/data/hls_sched_v.mkv 2>/dev/null
 
 tests/data/hls_sched_a.mka: TAG = GEN
 tests/data/hls_sched_a.mka: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data
 	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
-	-f lavfi -i "aevalsrc=sin(2*PI*440*t):d=180:sample_rate=44100" \
+	-filter_complex "aevalsrc=sin(2*PI*440*t):d=180:sample_rate=44100" \
 	-c:a mp2fixed -b:a 128k \
 	-vn -y $(TARGET_PATH)/tests/data/hls_sched_a.mka 2>/dev/null
 
@@ -381,10 +381,9 @@ tests/data/hls_sched_extaudio.m3u8: ffmpeg$(PROGSSUF)$(EXESUF) tests/data/hls_sc
 	-hls_segment_filename $(TARGET_PATH)/tests/data/hls_sched_extaudio_%d.ts \
 	$(TARGET_PATH)/tests/data/hls_sched_extaudio.m3u8 2>/dev/null
 
-FATE_HLSENC_FFMPEG_FFPROBE-$(call ALLYES, TESTSRC2_FILTER AEVALSRC_FILTER ASF2SF_FILTER LAVFI_INDEV \
+FATE_HLSENC_FFMPEG_FFPROBE-$(call ALLYES, TESTSRC2_FILTER AEVALSRC_FILTER ASF2SF_FILTER \
     MPEG4_ENCODER MPEG2VIDEO_ENCODER MP2FIXED_ENCODER \
-    WRAPPED_AVFRAME_DECODER MPEG4_DECODER MPEG2VIDEO_DECODER MP2_DECODER \
-    $(if $(HAVE_BIGENDIAN),PCM_F64BE_DECODER,PCM_F64LE_DECODER) \
+    MPEG4_DECODER MPEG2VIDEO_DECODER MP2_DECODER \
     MPEG4VIDEO_PARSER MPEGVIDEO_PARSER MPEGAUDIO_PARSER \
     MATROSKA_MUXER MATROSKA_AUDIO_MUXER MATROSKA_DEMUXER MPEGTS_DEMUXER \
     HLS_MUXER MPEGTS_MUXER FILE_PROTOCOL) += fate-hls-sched-extaudio
@@ -461,8 +460,37 @@ $(FATE_HLS_AAC_CONCAT): CMD = sed -n -e /^\#EXTINF:/p $(SRC).m3u8 && \
         -show_entries packet=pts,dts,pos -of csv=p=0 $(TARGET_PATH)/$(SRC).mp4 | \
     awk -F"[@,]" "NR == FNR { if (/EXT-X-BYTERANGE:/) cut = \$$2 + 0; next } \
         \$$3 + 0 >= cut && ++n <= 2 { print \$$1 \",\" \$$2 }" $(SRC).m3u8 -
+tests/data/hls_fmp4_audio_alac.m3u8 tests/data/hls_fmp4_audio_flac.m3u8 tests/data/hls_fmp4_audio_opus.m3u8: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data
+	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
+	-f lavfi -i "aevalsrc=sin(2*PI*440*t):s=48000:d=1.2" -map 0:a \
+	-c:a $(patsubst hls_fmp4_audio_%.m3u8,%,$(notdir $@)) -strict -2 -bitexact \
+	-f hls -hls_time 1 -hls_list_size 0 -hls_playlist_type vod \
+	-hls_segment_type fmp4 \
+	-hls_fmp4_init_filename $(notdir $(@:.m3u8=_init.mp4)) \
+	-master_pl_name $(notdir $(@:.m3u8=_master.m3u8)) \
+	-hls_segment_filename $(TARGET_PATH)/$(@:.m3u8=_%d.m4s) \
+	$(TARGET_PATH)/$@ 2>/dev/null
 
 FATE_HLSENC_LAVFI-yes := $(if $(call FRAMECRC), $(FATE_HLSENC_LAVFI-yes))
+
+FATE_HLSENC_LAVFI-$(call ALLYES, HLS_MUXER MP4_MUXER LAVFI_INDEV SINE_FILTER PCM_S16$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER PCM_S16LE_ENCODER FILE_PROTOCOL) += fate-hls-unsupported-codec
+fate-hls-unsupported-codec: CLEANFILES = tests/data/fate/hls-unsupported-codec.dir/*
+fate-hls-unsupported-codec: CMD = mkdir -p tests/data/fate/hls-unsupported-codec.dir && \
+    ffmpeg -f lavfi -i sine=r=48000:d=0.1 -c:a pcm_s16le -f hls -hls_segment_type fmp4 -master_pl_name master.m3u8 \
+        -y $(TARGET_PATH)/tests/data/fate/hls-unsupported-codec.dir/out.m3u8 2>tests/data/fate/hls-unsupported-codec.dir/log; \
+    test $$? -ne 0 && grep -o "No codec string for .*" tests/data/fate/hls-unsupported-codec.dir/log
+
+FATE_HLSENC_LAVFI-$(call ALLYES, AEVALSRC_FILTER ASF2SF_FILTER LAVFI_INDEV PCM_F64$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER ALAC_ENCODER HLS_MUXER MP4_MUXER FILE_PROTOCOL) += fate-hls-fmp4-audio-alac
+FATE_HLSENC_LAVFI-$(call ALLYES, AEVALSRC_FILTER ASF2SF_FILTER LAVFI_INDEV PCM_F64$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER FLAC_ENCODER HLS_MUXER MP4_MUXER FILE_PROTOCOL) += fate-hls-fmp4-audio-flac
+FATE_HLSENC_LAVFI-$(call ALLYES, AEVALSRC_FILTER ASF2SF_FILTER LAVFI_INDEV PCM_F64$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER OPUS_ENCODER HLS_MUXER MP4_MUXER FILE_PROTOCOL) += fate-hls-fmp4-audio-opus
+fate-hls-fmp4-audio-alac: tests/data/hls_fmp4_audio_alac.m3u8
+fate-hls-fmp4-audio-flac: tests/data/hls_fmp4_audio_flac.m3u8
+fate-hls-fmp4-audio-opus: tests/data/hls_fmp4_audio_opus.m3u8
+fate-hls-fmp4-audio-%: AUDIO_CODEC = $(subst fate-hls-fmp4-audio-,,$(@))
+fate-hls-fmp4-audio-%: CLEANFILES = tests/data/hls_fmp4_audio_$(AUDIO_CODEC).m3u8 tests/data/hls_fmp4_audio_$(AUDIO_CODEC)_master.m3u8 tests/data/hls_fmp4_audio_$(AUDIO_CODEC)_init.mp4 tests/data/hls_fmp4_audio_$(AUDIO_CODEC)_[0-9]*.m4s
+fate-hls-fmp4-audio-%: CMP = diff
+fate-hls-fmp4-audio-%: CMD = sed -n "s/.*CODECS=\"\([^\"]*\)\".*/\1/p" tests/data/hls_fmp4_audio_$(AUDIO_CODEC)_master.m3u8
+
 FATE_HLSENC_LAVFI-$(call ALLYES, FFMPEG SINE_FILTER ASF2SF_FILTER AAC_ENCODER SETTS_BSF HLS_MUXER MP4_MUXER FILE_PROTOCOL) += fate-hls-fmp4-aac-indexed-cut
 
 FATE_FFMPEG_FFPROBE += $(FATE_HLSENC_FFMPEG_FFPROBE-yes)

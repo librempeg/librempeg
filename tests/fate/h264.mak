@@ -257,7 +257,23 @@ FATE_H264-$(call FRAMECRC, MOV, H264) += fate-h264-attachment-631
 FATE_H264-$(call FRAMECRC, MPEGTS, H264, H264_PARSER MP3_DECODER SCALE_FILTER ASF2SF_FILTER) += fate-h264-skip-nokey
 FATE_H264-$(call FRAMECRC, MPEGTS, H264, H264_PARSER MP3_DECODER SCALE_FILTER ASF2SF_FILTER EXTRACT_EXTRADATA_BSF) += fate-h264-skip-nointra
 FATE_H264_FFPROBE-$(call DEMDEC, MATROSKA, H264) += fate-h264-dts_5frames
+FATE_H264_FFPROBE-$(call DEMDEC, MATROSKA, H264) += fate-h264-skip-pred-pts
+FATE_H264_FFPROBE-$(call DEMDEC, MOV, H264) += fate-h264-late-sei
+FATE_H264_FFPROBE-$(call DEMDEC, MOV, H264, H264_PARSER) += fate-h264-twofields-packet-probe
 FATE_H264_FFPROBE-$(call PARSERDEMDEC, H264, H264, H264) += fate-h264-afd
+FATE_H264_FFPROBE-$(call PARSERDEMDEC, H264, H264, H264) += fate-h264-timecode-probe
+FATE_H264_FFPROBE-$(call PARSERDEMDEC, H264, H264, H264) += fate-h264-skip-pred \
+                                                            fate-h264-skip-pred-fields
+
+FATE_H264-$(call FRAMEMD5, H264, H264, H264_PARSER ERROR_RESILIENCE) += \
+    fate-h264-er-narrow \
+    fate-h264-er-mv-predictor40 \
+    fate-h264-er-filter-bframes \
+    fate-h264-er-list1-fallback
+fate-h264-er-narrow: CMD = thread_type=frame framemd5 -i $(TARGET_SAMPLES)/h264/er-narrow.h264
+fate-h264-er-mv-predictor40: CMD = thread_type=frame framemd5 -i $(TARGET_SAMPLES)/h264/er-mv-predictor40.h264
+fate-h264-er-filter-bframes: CMD = thread_type=frame framemd5 -i $(TARGET_SAMPLES)/h264/er-filter-bframes.h264
+fate-h264-er-list1-fallback: CMD = thread_type=frame framemd5 -i $(TARGET_SAMPLES)/h264/er-list1-fallback.h264
 
 FATE_SAMPLES_AVCONV += $(FATE_H264-yes)
 FATE_SAMPLES_FFPROBE += $(FATE_H264_FFPROBE-yes)
@@ -494,13 +510,29 @@ fate-h264-ref-pic-mod-overflow:                   CMD = framecrc -i $(TARGET_SAM
 fate-h264-twofields-packet:                       CMD = framecrc -i $(TARGET_SAMPLES)/h264/twofields_packet.mp4 -an -frames 30
 fate-h264-unescaped-extradata:                    CMD = framecrc -i $(TARGET_SAMPLES)/h264/unescaped_extradata.mp4 -an -frames 10
 fate-h264-3386:                                   CMD = framecrc -i $(TARGET_SAMPLES)/h264/bbc2.sample.h264
+fate-h264-frame-num-gap-wrap:                     CMD = framecrc -i $(TARGET_SAMPLES)/h264/frame_num_gap_wrap.h264
 fate-h264-missing-frame:                          CMD = framecrc -i $(TARGET_SAMPLES)/h264/nondeterministic_cut.h264
 fate-h264-timecode:                               CMD = framecrc -i $(TARGET_SAMPLES)/h264/crew_cif_timecode-2.h264
+fate-h264-slice-error-recovery-cabac:             CMD = threads=1 framecrc -bsf:v noise=amount=2800 -i $(TARGET_SAMPLES)/h264-conformance/CABACI3_Sony_B.jsv -frames:v 5
+fate-h264-slice-error-recovery-cavlc:             CMD = threads=1 framecrc -bsf:v noise=amount=1300 -i $(TARGET_SAMPLES)/h264-conformance/SVA_Base_B.264 -frames:v 5
 
-fate-h264-reinit-%:                               CMD = framecrc -reinit_filter reinit -i $(TARGET_SAMPLES)/h264/$(@:fate-h264-%=%).h264 -vf scale,format=yuv444p10le,scale=w=352:h=288
+# Omit the last byte of the first picture, then resume at the second picture.
+fate-h264-cavlc-chunks-overread: INPUT = $(TARGET_SAMPLES)/h264-conformance/SVA_Base_B.264
+fate-h264-cavlc-chunks-overread: CMD = framecrc -ec 0 -flags2 +chunks -i "concat:subfile,,end,1951,,:$(INPUT)|subfile,,start,1952,,:$(INPUT)" -frames:v 2
+
+fate-h264-reinit-%:                               CMD = framecrc -i $(TARGET_SAMPLES)/h264/$(@:fate-h264-%=%).h264 -vf scale,format=yuv444p10le,scale=w=352:h=288
 
 fate-h264-dts_5frames:                            CMD = probeframes $(TARGET_SAMPLES)/h264/dts_5frames.mkv
-fate-h264-afd:                                    CMD = run ffprobe$(PROGSSUF)$(EXESUF) -bitexact -apply_cropping 0 \
+fate-h264-skip-pred:                              CMD = probeframes -show_entries frame=key_frame,pts,pict_type,interlaced_frame,top_field_first \
+                                                        -skip_pred all -skip_idct all $(TARGET_SAMPLES)/h264-conformance/CABA3_SVA_B.264
+fate-h264-skip-pred-fields:                       CMD = probeframes -show_entries frame=key_frame,pts,pict_type,interlaced_frame,top_field_first \
+                                                        -skip_pred all -skip_idct all $(TARGET_SAMPLES)/h264-conformance/CVNLFI2_Sony_H.jsv
+fate-h264-skip-pred-pts:                          CMD = probeframes -show_entries frame=key_frame,pts,pict_type \
+                                                        -skip_pred all -skip_idct all $(TARGET_SAMPLES)/h264/dts_5frames.mkv
+fate-h264-late-sei:                               CMD = probeframes -of compact -show_entries frame=color_transfer $(TARGET_SAMPLES)/h264/late-sei.mp4
+fate-h264-timecode-probe:                         CMD = probe -of compact -show_entries frame=key_frame,pict_type:frame_side_data_list \
+                                                        -read_intervals "%+\#2" $(TARGET_SAMPLES)/h264/crew_cif_timecode-2.h264
+fate-h264-afd:                                    CMD = probe -apply_cropping 0 \
                                                         -show_entries frame=width,height,crop_top,crop_bottom,crop_left,crop_right:frame_side_data_list:stream=width,height,coded_width,coded_height \
                                                         $(TARGET_SAMPLES)/h264/bbc2.sample.h264
 

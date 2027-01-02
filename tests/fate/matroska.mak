@@ -17,6 +17,70 @@ fate-matroska-remux: REF = b9c7b650349972c9dce42ab79b472917
 FATE_MATROSKA-$(call FRAMECRC, MATROSKA,,  VORBIS_PARSER) += fate-matroska-xiph-lacing
 fate-matroska-xiph-lacing: CMD = framecrc -i $(TARGET_SAMPLES)/mkv/xiph_lacing.mka -c:a copy
 
+FATE_MATROSKA-$(call FRAMECRC, MATROSKA,, OPUS_PARSER) += fate-matroska-opus-best-fit-ts
+fate-matroska-opus-best-fit-ts: CMD = framecrc -best_fit_ts 1 -i $(TARGET_SAMPLES)/mkv/codec_delay_opus.mkv -c copy
+
+FATE_MATROSKA_FFMPEG_FFPROBE-$(call REMUX, MATROSKA, OPUS_PARSER OPUS_DECODER) += fate-matroska-opus-best-fit-ts-remux
+fate-matroska-opus-best-fit-ts-remux: CMD = transcode matroska $(TARGET_SAMPLES)/mkv/codec_delay_opus.mkv matroska "-c copy" "-c copy" "" "" "" "-best_fit_ts 1"
+
+FATE_MATROSKA_FFMPEG_FFPROBE-$(call REMUX, MATROSKA, OPUS_PARSER OPUS_DECODER SETTS_BSF) += fate-matroska-opus-best-fit-ts-gap
+fate-matroska-opus-best-fit-ts-gap: CMD = transcode matroska $(TARGET_SAMPLES)/mkv/codec_delay_opus.mkv matroska "-c copy -bsf:a setts=ts=TS+sgn(N)*100/48000/TB -timestamp_scale 1000000" "-c copy" "" "" "-best_fit_ts 1" "-best_fit_ts 1"
+
+FATE_MATROSKA_FFMPEG_FFPROBE-$(call REMUX, MATROSKA, OPUS_PARSER OPUS_DECODER SETTS_BSF) += fate-matroska-opus-best-fit-ts-sample-gap
+fate-matroska-opus-best-fit-ts-sample-gap: CMD = transcode matroska $(TARGET_SAMPLES)/mkv/codec_delay_opus.mkv matroska "-c copy -bsf:a setts=ts=TS+sgn(N)*1/48000/TB" "-c copy" "" "" "-best_fit_ts 1" "-best_fit_ts 1"
+
+FATE_MATROSKA_FFMPEG_FFPROBE-$(call REMUX, MATROSKA, MOV_DEMUXER AAC_DECODER) += fate-matroska-aac-eld-best-fit-ts
+fate-matroska-aac-eld-best-fit-ts: CMD = transcode mov $(TARGET_SAMPLES)/aac/er_eld2000np_48_ep0.mp4 matroska "-c copy -frames:a 16 -timestamp_scale 1000000" "-c copy" "" "" "-best_fit_ts 1"
+
+# Test the complete LD-SBR timestamp grid independently of MOV edit-list trimming.
+FATE_MATROSKA-$(call REMUX, MATROSKA, MOV_DEMUXER) += fate-matroska-aac-eld-dual-rate-best-fit-ts
+fate-matroska-aac-eld-dual-rate-best-fit-ts: CMD = transcode mov $(TARGET_SAMPLES)/mov/aac-eld-dual-rate.mp4 matroska "-c copy -timestamp_scale 1000000" "-c copy" "" "" "-nofind_stream_info -best_fit_ts 1" "-nofind_stream_info -ignore_editlist 1"
+
+# Four laced AAC blocks share a rounded timestamp. At the 48 kHz SBR rate,
+# CodecDelay skips 5000 samples, covering the first two blocks' leading pads.
+# The third skips 2100 samples independently. The fourth trims 201 at its end.
+tests/data/matroska-aac-sbr-lace-padding.mka: TAG = GEN
+tests/data/matroska-aac-sbr-lace-padding.mka: $(SAMPLES)/aac/sbr_edit_end.mp4 | tests/data
+	$(M){ printf '%b' '\0032\0105\0337\0243\0213\0102\0202\0210matroska\0030\0123\0200\0147\0377' \
+	          '\0025\0111\0251\0146\0226\0052\0327\0261\0204\0073\0232\0312\0000\0115\0200\0204FATE\0127\0101\0204FATE' \
+	          '\0026\0124\0256\0153\0262\0256\0260\0327\0201\0001\0163\0305\0201\0001\0203\0201\0002\0043\0343\0203\0204\0002\0213\0012\0253\0126\0252\0204\0006\0065\0165\0013\0206\0205A_AAC\0143\0242\0202\0023\0020\0341\0211\0265\0204\0106\0273\0200\0000\0237\0201\0002' \
+	          '\0037\0103\0266\0165\0104\0272\0347\0201\0000\0240\0101\0245\0241\0101\0233\0201\0000\0000\0002\0001\0032' && \
+	      dd if="$<" bs=1 skip=4096 count=405 2>/dev/null && \
+	      printf '%b' '\0165\0242\0204\0375\0144\0155\0220\0240\0101\0113\0241\0101\0102\0201\0000\0000\0002\0001\0333' && \
+	      dd if="$<" bs=1 skip=4501 count=316 2>/dev/null && \
+	      printf '%b' '\0165\0242\0203\0340\0065\0373\0240\0100\0334\0241\0100\0322\0201\0000\0000\0002\0001\0154' && \
+	      dd if="$<" bs=1 skip=4817 count=204 2>/dev/null && \
+	      printf '%b' '\0165\0242\0204\0375\0144\0155\0220\0240\0100\0337\0241\0100\0326\0201\0000\0000\0002\0001\0147' && \
+	      dd if="$<" bs=1 skip=5021 count=208 2>/dev/null && \
+	      printf '%b' '\0165\0242\0203\0077\0345\0154'; } > $@
+FATE_MATROSKA_FFPROBE-$(call DEMDEC, MATROSKA, AAC, FFPROBE) += fate-matroska-aac-sbr-lace-padding
+fate-matroska-aac-sbr-lace-padding: tests/data/matroska-aac-sbr-lace-padding.mka
+fate-matroska-aac-sbr-lace-padding: CMD = probe -v error -read_intervals %,0% -show_entries frame=nb_samples -of csv=p=0 $(TARGET_PATH)/tests/data/matroska-aac-sbr-lace-padding.mka
+
+FATE_MATROSKA-$(call FRAMECRC, MATROSKA,, VORBIS_PARSER) += fate-matroska-vorbis-best-fit-ts
+fate-matroska-vorbis-best-fit-ts: CMD = framecrc -best_fit_ts 1 -i $(TARGET_SAMPLES)/vp8/RRSF49-short.webm -map 0:a -c copy -frames:a 50
+
+FATE_MATROSKA_FFMPEG_FFPROBE-$(call TRANSCODE, PCM_S16LE, MATROSKA, H264_PARSER H264_DECODER LAVFI_INDEV SINE_FILTER) += fate-matroska-h264-pcm96k-remux
+fate-matroska-h264-pcm96k-remux: CMD = transcode matroska $(TARGET_SAMPLES)/mkv/test7_cut.mkv matroska "-map 0:v -map 1:a -c:v copy -c:a pcm_s16le -t 2" "-map 0:v -c copy" "" "-f lavfi -i sine=r=96000:d=2"
+
+# The Opus parser gives a block without a duration the length of its TOC, in
+# units of the declared sample rate, here 44100.
+FATE_MATROSKA_FFPROBE-$(call ALLYES, MATROSKA_DEMUXER OPUS_PARSER) += fate-matroska-opus-rate44100
+fate-matroska-opus-rate44100: CMD = probe -show_entries packet=pts,duration -print_format compact $(TARGET_SAMPLES)/mkv/opus-rate44100.mka
+
+FATE_MATROSKA_FFPROBE-$(call ALLYES, MATROSKA_DEMUXER) += fate-matroska-opus-best-fit-ts-seek
+fate-matroska-opus-best-fit-ts-seek: CMD = probe -best_fit_ts 1 -read_intervals 0%+\#1,1%+\#1 -show_entries packet=pts,pos -print_format compact $(TARGET_SAMPLES)/audiomatch/tones_opus_48000_stereo.mka
+
+# Seeks to cues of a track with a codec delay: a cue holds the timestamp of
+# its block before the delay is taken off.
+FATE_MATROSKA_FFPROBE-$(call ALLYES, MATROSKA_DEMUXER) += fate-matroska-opus-cue-seek
+fate-matroska-opus-cue-seek: CMD = probe -read_intervals 0%+\#1,0.5%+\#1,1%+\#1 -show_entries packet=pts,pos -print_format compact $(TARGET_SAMPLES)/audiomatch/tones_opus_48000_stereo.mka
+
+# The WebM DASH manifest of a track with a codec delay, from cue times on the
+# segment clock.
+FATE_MATROSKA_FFMPEG_FFPROBE-$(call ALLYES, MATROSKA_DEMUXER OPUS_PARSER OPUS_DECODER WEBM_MUXER WEBM_DASH_MANIFEST_DEMUXER FRAMECRC_MUXER FILE_PROTOCOL PIPE_PROTOCOL) += fate-matroska-opus-cue-dash
+fate-matroska-opus-cue-dash: CMD = stream_remux matroska $(TARGET_SAMPLES)/audiomatch/tones_opus_48000_stereo.mka "" webm "-dash 1 -cluster_time_limit 250" "" "-c copy" "-f webm_dash_manifest -show_entries stream_tags=webm_dash_manifest_bandwidth,webm_dash_manifest_cluster_keyframe,webm_dash_manifest_cue_timestamps"
+
 # This tests that the Matroska demuxer correctly demuxes WavPack
 # without CodecPrivate; it also tests zlib compressed WavPack.
 FATE_MATROSKA-$(call FRAMECRC, MATROSKA,,  ZLIB) += fate-matroska-wavpack-missing-codecprivate
@@ -233,7 +297,7 @@ FATE_MATROSKA_FFMPEG_FFPROBE-$(call REMUX, MATROSKA, MXF_DEMUXER PCM_S16LE_DECOD
                                            MPEG2VIDEO_DECODER MPEGVIDEO_PARSER     \
                                            MPEGAUDIO_PARSER                        \
                                            EXTRACT_EXTRADATA_BSF) += fate-matroska-encoding-delay
-fate-matroska-encoding-delay: CMD = transcode mxf $(TARGET_SAMPLES)/mxf/Sony-00001.mxf matroska "-c:v copy -af asf2sf,acl2cl -c:a mp2fixed" "-c copy" "-show_packets -show_entries stream=codec_name,initial_padding -read_intervals %0.05"
+fate-matroska-encoding-delay: CMD = transcode mxf $(TARGET_SAMPLES)/mxf/Sony-00001.mxf matroska "-c:v copy -af asf2sf -c:a mp2fixed" "-c copy" "-show_packets -show_entries stream=codec_name,initial_padding -read_intervals %0.05"
 
 FATE_MATROSKA-$(call REMUX, MATROSKA, SUP_DEMUXER) += fate-matroska-pgs-remux
 fate-matroska-pgs-remux: CMD = transcode sup $(TARGET_SAMPLES)/sub/pgs_sub.sup matroska "-copyts -c:s copy" "-copyts -c:s copy"

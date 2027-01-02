@@ -1,7 +1,17 @@
+API_PARSER_OBJS-$(CONFIG_AMR_PARSER) += api-parser-amr.o
+API_PARSER_OBJS-$(CONFIG_DRA_PARSER) += api-parser-dra.o
+API_PARSER_OBJS-$(CONFIG_VC1_PARSER) += api-parser-vc1.o
+API_PARSER_OBJS := $(addprefix $(APITESTSDIR)/,$(API_PARSER_OBJS-yes))
+
+ifneq ($(API_PARSER_OBJS),)
+APITESTPROGS-yes += api-parser
+$(APITESTSDIR)/api-parser-test$(EXESUF): $(API_PARSER_OBJS)
+endif
+
+APITESTPROGS-$(or $(CONFIG_AAC_DECODER),$(CONFIG_AAC_FIXED_DECODER)) += api-aac
+APITESTPROGS-$(call ALLYES, AC3_ENCODER AC3_DECODER EAC3_DECODER AC3_FIXED_DECODER) += api-ac3-flush
 APITESTPROGS-$(CONFIG_DV_DEMUXER)      += api-dv-rate
-APITESTPROGS-$(CONFIG_AMR_PARSER) += api-amr-parser
 APITESTPROGS-$(call ENCDEC, FLAC, FLAC) += api-flac
-APITESTPROGS-$(call DEMDEC, H264, H264) += api-h264
 APITESTPROGS-$(call DEMDEC, H264, H264, H264_PARSER) += api-h264-flush
 APITESTPROGS-$(call DEMDEC, H264, H264) += api-h264-slice
 APITESTPROGS-$(CONFIG_MPEG4_DECODER)    += api-mpeg4-vop-clock
@@ -9,14 +19,14 @@ APITESTPROGS-$(CONFIG_MPEGTS_MUXER)     += api-mpegts-dra
 APITESTPROGS-$(CONFIG_MOV_MUXER)        += api-movenc
 APITESTPROGS-$(CONFIG_MOVTEXT_ENCODER)  += api-movtext
 APITESTPROGS-$(call ALLYES, HEVC_MP4TOANNEXB_BSF HEVC_DECODER) += api-hevc-mp4toannexb
-APITESTPROGS-yes += api-seek api-dump-stream-meta
+APITESTPROGS-yes += api-seek api-dump-stream-meta api-h264
 APITESTPROGS-$(call DEMDEC, H263, H263) += api-band
 APITESTPROGS-$(HAVE_THREADS) += api-threadmessage
+APITESTPROGS-$(CONFIG_AVFORMAT) += api-get-format
 APITESTPROGS-$(CONFIG_AVCODEC) += api-enc-info
-APITESTPROGS-$(CONFIG_PCM_S16LE_DECODER) += api-skip-samples
+APITESTPROGS-$(CONFIG_AVCODEC) += api-skip-samples
 APITESTPROGS-$(CONFIG_QTRLE_DECODER) += api-qtrle-palette
 APITESTPROGS-$(call ALLYES, H261_ENCODER H261_PARSER) += api-enc-parser
-APITESTPROGS-$(CONFIG_VC1_PARSER) += api-vc1-parser
 APITESTPROGS-$(CONFIG_AVFILTER) += api-filter-buffers
 APITESTPROGS-$(CONFIG_AMIX_FILTER) += api-filter-amix
 APITESTPROGS-$(CONFIG_TMEDIAN_FILTER) += api-filter-tmedian

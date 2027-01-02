@@ -2,48 +2,52 @@ ret: 0         st: 0 flags:1 dts: 0.000000 pts: 0.000000 pos:     60 size:  4096
 ret: 0         st:-1 flags:0  ts:-1.000000
 ret: 0         st: 0 flags:1 dts: 0.000000 pts: 0.000000 pos:     60 size:  4096
 ret: 0         st:-1 flags:1  ts: 1.894167
-ret: 0         st: 0 flags:1 dts: 1.844898 pts: 1.844898 pos:  81980 size:  4096
+ret: 0         st: 0 flags:1 dts: 1.891043 pts: 1.891043 pos:  84028 size:  4096
 ret: 0         st: 0 flags:0  ts: 0.788345
-ret: 0         st: 0 flags:1 dts: 0.830204 pts: 0.830204 pos:  36924 size:  4096
-ret:-1         st: 0 flags:1  ts:-0.317506
+ret: 0         st: 0 flags:1 dts: 0.807143 pts: 0.807143 pos:  35900 size:  4096
+ret: 0         st: 0 flags:1  ts:-0.317506
+ret: 0         st: 0 flags:1 dts: 0.000000 pts: 0.000000 pos:     60 size:  4096
 ret: 0         st:-1 flags:0  ts: 2.576668
-ret: 0         st: 0 flags:1 dts: 2.582857 pts: 2.582857 pos: 114748 size:  4096
+ret: 0         st: 0 flags:1 dts: 2.582880 pts: 2.582880 pos: 114748 size:  4096
 ret: 0         st:-1 flags:1  ts: 1.470835
-ret: 0         st: 0 flags:1 dts: 1.383673 pts: 1.383673 pos:  61500 size:  4096
+ret: 0         st: 0 flags:1 dts: 1.452880 pts: 1.452880 pos:  64572 size:  4096
 ret: 0         st: 0 flags:0  ts: 0.365011
 ret: 0         st: 0 flags:1 dts: 0.368980 pts: 0.368980 pos:  16444 size:  4096
-ret:-1         st: 0 flags:1  ts:-0.740839
+ret: 0         st: 0 flags:1  ts:-0.740839
+ret: 0         st: 0 flags:1 dts: 0.000000 pts: 0.000000 pos:     60 size:  4096
 ret: 0         st:-1 flags:0  ts: 2.153336
-ret: 0         st: 0 flags:1 dts: 2.213878 pts: 2.213878 pos:  98364 size:  4096
+ret: 0         st: 0 flags:1 dts: 2.167778 pts: 2.167778 pos:  96316 size:  4096
 ret: 0         st:-1 flags:1  ts: 1.047503
-ret: 0         st: 0 flags:1 dts: 1.014694 pts: 1.014694 pos:  45116 size:  4096
+ret: 0         st: 0 flags:1 dts: 1.037778 pts: 1.037778 pos:  46140 size:  4096
 ret: 0         st: 0 flags:0  ts:-0.058322
 ret: 0         st: 0 flags:1 dts: 0.000000 pts: 0.000000 pos:     60 size:  4096
 ret: 0         st: 0 flags:1  ts: 2.835828
-ret: 0         st: 0 flags:1 dts: 2.767347 pts: 2.767347 pos: 122940 size:  4096
+ret: 0         st: 0 flags:1 dts: 2.813515 pts: 2.813515 pos: 124988 size:  4096
 ret: 0         st:-1 flags:0  ts: 1.730004
-ret: 0         st: 0 flags:1 dts: 1.752653 pts: 1.752653 pos:  77884 size:  4096
+ret: 0         st: 0 flags:1 dts: 1.752676 pts: 1.752676 pos:  77884 size:  4096
 ret: 0         st:-1 flags:1  ts: 0.624171
-ret: 0         st: 0 flags:1 dts: 0.553469 pts: 0.553469 pos:  24636 size:  4096
+ret: 0         st: 0 flags:1 dts: 0.622653 pts: 0.622653 pos:  27708 size:  4096
 ret: 0         st: 0 flags:0  ts:-0.481655
 ret: 0         st: 0 flags:1 dts: 0.000000 pts: 0.000000 pos:     60 size:  4096
 ret: 0         st: 0 flags:1  ts: 2.412494
-ret: 0         st: 0 flags:1 dts: 2.398367 pts: 2.398367 pos: 106556 size:  4096
+ret: 0         st: 0 flags:1 dts: 2.398390 pts: 2.398390 pos: 106556 size:  4096
 ret: 0         st:-1 flags:0  ts: 1.306672
-ret: 0         st: 0 flags:1 dts: 1.383673 pts: 1.383673 pos:  61500 size:  4096
+ret: 0         st: 0 flags:1 dts: 1.314512 pts: 1.314512 pos:  58428 size:  4096
 ret: 0         st:-1 flags:1  ts: 0.200839
 ret: 0         st: 0 flags:1 dts: 0.184490 pts: 0.184490 pos:   8252 size:  4096
 ret: 0         st: 0 flags:0  ts:-0.904989
 ret: 0         st: 0 flags:1 dts: 0.000000 pts: 0.000000 pos:     60 size:  4096
 ret: 0         st: 0 flags:1  ts: 1.989184
-ret: 0         st: 0 flags:1 dts: 1.937143 pts: 1.937143 pos:  86076 size:  4096
+ret: 0         st: 0 flags:1 dts: 1.983288 pts: 1.983288 pos:  88124 size:  4096
 ret: 0         st:-1 flags:0  ts: 0.883340
-ret: 0         st: 0 flags:1 dts: 0.922449 pts: 0.922449 pos:  41020 size:  4096
-ret:-1         st:-1 flags:1  ts:-0.222493
+ret: 0         st: 0 flags:1 dts: 0.899388 pts: 0.899388 pos:  39996 size:  4096
+ret: 0         st:-1 flags:1  ts:-0.222493
+ret: 0         st: 0 flags:1 dts: 0.000000 pts: 0.000000 pos:     60 size:  4096
 ret: 0         st: 0 flags:0  ts: 2.671678
-ret: 0         st: 0 flags:1 dts: 2.675102 pts: 2.675102 pos: 118844 size:  4096
+ret: 0         st: 0 flags:1 dts: 2.675125 pts: 2.675125 pos: 118844 size:  4096
 ret: 0         st: 0 flags:1  ts: 1.565850
-ret: 0         st: 0 flags:1 dts: 1.475918 pts: 1.475918 pos:  65596 size:  4096
+ret: 0         st: 0 flags:1 dts: 1.545125 pts: 1.545125 pos:  68668 size:  4096
 ret: 0         st:-1 flags:0  ts: 0.460008
 ret: 0         st: 0 flags:1 dts: 0.461224 pts: 0.461224 pos:  20540 size:  4096
-ret:-1         st:-1 flags:1  ts:-0.645825
+ret: 0         st:-1 flags:1  ts:-0.645825
+ret: 0         st: 0 flags:1 dts: 0.000000 pts: 0.000000 pos:     60 size:  4096

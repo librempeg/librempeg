@@ -198,6 +198,57 @@ ffmpeg(){
     run ffmpeg${PROGSUF}${EXECSUF} ${ffmpeg_args}
 }
 
+# Read the two UInt32 values after the generated header's 0x320D local tag
+# and array header (16 bytes, two elements of four bytes each).
+mxf_video_line_map(){
+    od -An -v -tu1 -N 65536 "$1" | awk '
+        BEGIN { header_size = split("50 13 0 16 0 0 0 2 0 0 0 4", header) }
+        {
+            for (i = 1; bytes < 8 && i <= NF; i++) {
+                if (matched < header_size) {
+                    matched = $i == header[matched + 1] ? matched + 1 : ($i == header[1])
+                } else {
+                    bytes++
+                    field = int((bytes - 1) / 4)
+                    line[field] = 256 * line[field] + $i
+                }
+            }
+        }
+        END {
+            if (bytes != 8)
+                exit 1
+            printf "video_line_map: (%d, %d)\n", line[0], line[1]
+        }
+    '
+}
+
+mxf_field_order(){
+    probe_entries=$1
+    shift
+    mxf_file="$outdir/$test.mxf"
+    probe_file="$outdir/$test.probe"
+    cleanfiles="$cleanfiles $mxf_file $probe_file"
+    ffmpeg -v error -y "$@" -f mxf "$(target_path "$mxf_file")" || return 1
+    mxf_video_line_map "$mxf_file" || return 1
+    probe -v debug -show_entries "$probe_entries" \
+        -print_format default=nw=1 "$(target_path "$mxf_file")" > "$probe_file" 2>&1 ||
+        { cat "$probe_file" >&2; return 1; }
+    if [ -n "${mxf_expected_layout-}" ]; then
+        awk -v expected="$mxf_expected_layout" '
+            /] FrameLayout:/ { actual = $NF; sub(/\r$/, "", actual) }
+            END {
+                if (actual == expected)
+                    exit 0
+                printf "Expected FrameLayout %s, got %s\n", expected, (actual == "" ? "missing" : actual)
+                exit 1
+            }
+        ' "$probe_file" || return 1
+    fi
+    awk '/] FieldDominance:/ { sub(/^.*] /, ""); print; exit }' "$probe_file"
+    sed -n -e '/^height=/p' -e '/^field_order=/p' -e '/^display_aspect_ratio=/p' \
+        -e '/^interlaced_frame=/p' -e '/^top_field_first=/p' "$probe_file"
+}
+
 ffprobe_demux(){
     filename=$1
     shift
@@ -437,12 +488,12 @@ dv_720p_sparse_audio(){
     sparse="${outdir}/${test}-sparse.dv"
     joined="${outdir}/${test}-joined.dv"
     remuxed="${outdir}/${test}-remuxed.dv"
-    graph='testsrc2=s=960x720:r=24,format=yuv422p[out0]'
+    graph='testsrc2=s=960x720:r=24,format=yuv422p'
     test "$keep" -ge 1 || cleanfiles="$cleanfiles $full $sparse $joined $remuxed"
     for i in 1 2 3 4; do
-        graph="$graph;sine=r=48000:f=$((997*i)),aformat=sample_fmts=s16:channel_layouts=stereo[out$i]"
+        graph="$graph;sine=r=48000:f=$((997*i)),aresample=ochl=stereo"
     done
-    ffmpeg -f lavfi -i "$graph" -map 0 -frames:v 2 -c:v dvvideo -threads:v 1 \
+    ffmpeg -filter_complex "$graph" -frames:v 2 -c:v dvvideo -threads:v 1 \
            -dct int -enc_time_base:v 1/50 -c:a pcm_s16le $FLAGS -f dv -y "$(target_path "$full")" || return
     ffmpeg -i "$(target_path "$full")" -map 0:v -map 0:a:0 -map 0:a:1 -c copy \
            $FLAGS -f dv -y "$(target_path "$sparse")" || return
@@ -557,10 +608,10 @@ lavf_audio(){
     outdir="tests/data/lavf"
     file=${outdir}/lavf.$t
     test "$keep" -ge 1 || cleanfiles="$cleanfiles $file"
-    do_avconv $file -noauto_conversion_filters $DEC_OPTS $1 -ar 44100 -f s16le -i $pcm_src \
+    do_avconv $file -auto_conversion_filters $DEC_OPTS $1 -ar 44100 -f s16le -i $pcm_src \
               "$ENC_OPTS -metadata title=lavftest" -t 1 -qscale 10 $2 || return
     test "$4" = "disable_crc" ||
-        do_avconv_crc $file -noauto_conversion_filters $DEC_OPTS $3 -i $target_path/$file
+        do_avconv_crc $file -auto_conversion_filters $DEC_OPTS $3 -i $target_path/$file
 }
 
 lavf_container(){
@@ -656,6 +707,50 @@ lavf_video(){
     do_avconv $file -auto_conversion_filters $DEC_OPTS -f image2 -c:v pgmyuv -i $raw_src \
               "$ENC_OPTS -metadata title=lavftest" -t 1 -qscale 10 $1 $2 || return
     do_avconv_crc $file -auto_conversion_filters $DEC_OPTS -i $target_path/$file $1
+}
+
+refcmp_metadata(){
+    refcmp=$1
+    pixfmt=$2
+    fuzz=${3:-0.001}
+    filter=${4:-avgblur=4}
+    ffmpeg -auto_conversion_filters $FLAGS $ENC_OPTS \
+        -lavfi "testsrc2=size=300x200:rate=1:duration=5,format=${pixfmt},split[ref][tmp];[tmp]${filter}[enc];[enc][ref]${refcmp},metadata=print:file=-" \
+        -f null /dev/null | awk -v ref=${ref} -v fuzz=${fuzz} -f ${base}/refcmp-metadata.awk -
+}
+
+cmp_metadata(){
+    refcmp=$1
+    pixfmt=$2
+    fuzz=${3:-0.001}
+    ffmpeg $FLAGS $ENC_OPTS \
+        -lavfi "testsrc2=size=300x200:rate=1:duration=5,format=${pixfmt},${refcmp},metadata=print:file=-" \
+        -f null /dev/null | awk -v ref=${ref} -v fuzz=${fuzz} -f ${base}/refcmp-metadata.awk -
+}
+
+refcmp_metadata_files(){
+    file1=$1
+    file2=$2
+    refcmp=$3
+    pixfmt=$4
+    fuzz=${5:-0.001}
+    ffmpeg -auto_conversion_filters $FLAGS -i $file1 $FLAGS -i $file2 $ENC_OPTS \
+        -lavfi "[0:v]format=${pixfmt}[v0];[1:v]format=${pixfmt}[v1];[v0][v1]${refcmp},metadata=print:file=-" \
+        -f null /dev/null | awk -v ref=${ref} -v fuzz=${fuzz} -f ${base}/refcmp-metadata.awk -
+}
+
+refcmp_metadata_transcode(){
+    srcfile=$1
+    enc_opt=$2
+    enc_fmt=$3
+    enc_ext=$4
+    shift 4
+    encfile="${outdir}/${test}.${enc_ext}"
+    cleanfiles="$cleanfiles $encfile"
+    tsrcfile=$(target_path $srcfile)
+    tencfile=$(target_path $encfile)
+    ffmpeg $DEC_OPTS -i $tsrcfile $ENC_OPTS $enc_opt $FLAGS -y -f $enc_fmt $tencfile || return
+    refcmp_metadata_files $tencfile $tsrcfile "$@"
 }
 
 pixfmt_conversion(){
@@ -781,7 +876,7 @@ gaplessenc(){
     cleanfiles="$cleanfiles $file1"
 
     # test data after reencoding
-    ffmpeg -i "$sample" -bitexact -map 0:a -c:a $codec -af asf2sf \
+    ffmpeg -i "$sample" -bitexact -map 0:a -c:a $codec -af aresample \
            -f $format -y "$(target_path "$file1")" || return
     probegaplessinfo "$(target_path "$file1")"
 }
@@ -923,6 +1018,7 @@ null(){
 # Make an empty directory for the files of the test.
 output_dir(){
     filesdir="${outdir:?}/${test:?}.dir"
+    target_dir=${target_exec:+$target_path/}$filesdir
     rm -rf "$filesdir" && mkdir -p "$filesdir" || return
     test "$keep" -ge 1 || cleandir=$filesdir
 }
@@ -974,7 +1070,7 @@ try_options(){
     try_input=$1
     try_output=$2
     shift 2
-    try_dir=$target_path/$filesdir/
+    try_dir=$target_dir/
     for try_opts in "$@"; do
         try_label=$try_opts
         while [ "$try_label" != "${try_label#*"$try_dir"}" ]; do
@@ -990,7 +1086,6 @@ try_options(){
 # with one argument per frame, for the parts to encrypt.
 sample_aes(){
     output_dir || return
-    target_dir=$(target_path "$filesdir")
     segment=encrypted.${1##*.}
     dd if="$1" of="$filesdir/plain" bs="$2" count=1 2>/dev/null &&
         cp "$filesdir/plain" "$filesdir/$segment" || return

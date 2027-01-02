@@ -28,7 +28,8 @@ typedef unsigned (*ff_blackdetect_fn)(const uint8_t *src, ptrdiff_t stride,
                                                    ptrdiff_t width, ptrdiff_t height,
                                                    unsigned threshold);
 
-ff_blackdetect_fn ff_blackdetect_get_fn_x86(int depth);
+ff_blackdetect_fn ff_blackdetect_get_fn_riscv(int depth);
+ff_blackdetect_fn ff_blackdetect_get_fn_x86(int depth, int width);
 
 static unsigned count_pixels8_c(const uint8_t *src, ptrdiff_t stride,
                                 ptrdiff_t width, ptrdiff_t height,
@@ -58,11 +59,16 @@ static unsigned count_pixels16_c(const uint8_t *src, ptrdiff_t stride,
 }
 
 
-static inline ff_blackdetect_fn ff_blackdetect_get_fn(int depth)
+static inline ff_blackdetect_fn ff_blackdetect_get_fn(int depth, int width)
 {
-    ff_blackdetect_fn fn = NULL;
-#if ARCH_X86
-    fn = ff_blackdetect_get_fn_x86(depth);
+    ff_blackdetect_fn fn;
+
+#if ARCH_RISCV
+    fn = ff_blackdetect_get_fn_riscv(depth);
+#elif ARCH_X86 && HAVE_X86ASM
+    fn = ff_blackdetect_get_fn_x86(depth, width);
+#else
+    fn = NULL;
 #endif
 
     if (!fn)

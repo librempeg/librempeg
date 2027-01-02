@@ -62,13 +62,13 @@ FATE_PCM-$(call TRANSCODE, PCM_DVD, MPEG2VOB MPEGPS, WAV_DEMUXER PCM_S16LE_DECOD
 fate-pcm_dvd-16-1-96000: tests/data/asynth-96000-1.wav
 fate-pcm_dvd-16-1-96000: CMD = transcode wav $(TARGET_PATH)/tests/data/asynth-96000-1.wav vob "-c:a pcm_dvd" "-t 0.2"
 
-FATE_PCM-$(call ALLYES, PCM_DVD_ENCODER LAVFI_INDEV SINE_FILTER ATRIM_FILTER ASF2SF_FILTER \
-                       PCM_S16$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER FRAMECRC_MUXER PIPE_PROTOCOL) += fate-pcm-dvd-last-block
-fate-pcm-dvd-last-block: CMD = framecrc -auto_conversion_filters -f lavfi -i "sine=r=48000,atrim=end_sample=85" -c:a pcm_dvd -sample_fmt s32 -map 0:a -map 0:a -flags2:a:1 +fixed_frame_size
+FATE_PCM-$(call ALLYES, PCM_DVD_ENCODER SINE_FILTER ATRIM_FILTER ASPLIT_FILTER ASF2SF_FILTER \
+                       FRAMECRC_MUXER PIPE_PROTOCOL) += fate-pcm-dvd-last-block
+fate-pcm-dvd-last-block: CMD = framecrc -auto_conversion_filters -filter_complex "sine=r=48000,atrim=end_sample=85,asplit" -c:a pcm_dvd -sample_fmt s32 -flags2:a:1 +fixed_frame_size
 
-FATE_PCM-$(call ALLYES, PCM_DVD_ENCODER LAVFI_INDEV SINE_FILTER ATRIM_FILTER ASF2SF_FILTER \
-                       PCM_S16$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER FRAMECRC_MUXER PIPE_PROTOCOL) += fate-pcm-dvd-last-block-coarse-tb
-fate-pcm-dvd-last-block-coarse-tb: CMD = framecrc -auto_conversion_filters -f lavfi -i "sine=r=48000,atrim=end_sample=69" -c:a pcm_dvd -sample_fmt s32 -enc_time_base 1/1000
+FATE_PCM-$(call ALLYES, PCM_DVD_ENCODER SINE_FILTER ATRIM_FILTER ASF2SF_FILTER \
+                       FRAMECRC_MUXER PIPE_PROTOCOL) += fate-pcm-dvd-last-block-coarse-tb
+fate-pcm-dvd-last-block-coarse-tb: CMD = framecrc -auto_conversion_filters -filter_complex "sine=r=48000,atrim=end_sample=69" -c:a pcm_dvd -sample_fmt s32 -enc_time_base 1/1000
 
 # PCM Blu-ray encoder/decoder roundtrip tests (s16, locally generated sources)
 FATE_PCM_BLURAY_S16 = fate-pcm-bluray-s16-mono                                \
@@ -89,10 +89,10 @@ fate-pcm-bluray-s16-stereo: tests/data/asynth-48000-2.wav
 fate-pcm-bluray-s16-stereo: CMD = enc_dec_pcm mpegts framemd5 s16le $(TARGET_PATH)/tests/data/asynth-48000-2.wav -c:a pcm_bluray -mpegts_m2ts_mode 1 -t 0.5
 
 fate-pcm-bluray-s16-51: tests/data/asynth-48000-6.wav
-fate-pcm-bluray-s16-51: CMD = enc_dec_pcm mpegts framemd5 s16le $(TARGET_PATH)/tests/data/asynth-48000-6.wav -af "pan=0x60f:mix=FL=FL|FR=FR|FC=FC|LFE=LFE|SL=BL|SR=BR" -c:a pcm_bluray -mpegts_m2ts_mode 1 -t 0.5
+fate-pcm-bluray-s16-51: CMD = enc_dec_pcm mpegts framemd5 s16le $(TARGET_PATH)/tests/data/asynth-48000-6.wav -af "pan=0x60f|FL=FL|FR=FR|FC=FC|LFE=LFE|SL=BL|SR=BR" -c:a pcm_bluray -mpegts_m2ts_mode 1 -t 0.5
 
 fate-pcm-bluray-s16-70: tests/data/asynth-48000-8.wav
-fate-pcm-bluray-s16-70: CMD = enc_dec_pcm mpegts framemd5 s16le $(TARGET_PATH)/tests/data/asynth-48000-8.wav -af "pan=0x637:mix=FL=FL|FR=FR|FC=FC|BL=BL|BR=BR|SL=SL|SR=SR" -c:a pcm_bluray -mpegts_m2ts_mode 1 -t 0.5
+fate-pcm-bluray-s16-70: CMD = enc_dec_pcm mpegts framemd5 s16le $(TARGET_PATH)/tests/data/asynth-48000-8.wav -af "pan=0x637|FL=FL|FR=FR|FC=FC|BL=BL|BR=BR|SL=SL|SR=SR" -c:a pcm_bluray -mpegts_m2ts_mode 1 -t 0.5
 
 fate-pcm-bluray-s16-71: tests/data/asynth-48000-8.wav
 fate-pcm-bluray-s16-71: CMD = enc_dec_pcm mpegts framemd5 s16le $(TARGET_PATH)/tests/data/asynth-48000-8.wav -c:a pcm_bluray -mpegts_m2ts_mode 1 -t 0.5

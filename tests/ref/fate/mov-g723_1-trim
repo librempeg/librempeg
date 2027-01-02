@@ -1,0 +1,9 @@
+1b196ab6f869ba73e9d393e568c7ab70 *tests/data/fate/mov-g723_1-trim.mov
+697 tests/data/fate/mov-g723_1-trim.mov
+#extradata 0:       10, 0x17b3056d
+#tb 0: 1/8000
+#media_type 0: audio
+#codec_id 0: g723_1
+#sample_rate 0: 8000
+#channel_layout_name 0: mono
+0,          0,          0,      240,       24, 0x59d70842, S=1, Skip Samples,       10, 0x01b00048
