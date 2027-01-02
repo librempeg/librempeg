@@ -22,18 +22,34 @@
 #include "slicethread.h"
 #include "mem.h"
 #include "thread.h"
+#include "time.h"
 #include "avassert.h"
 
 #define MAX_AUTO_THREADS 16
+#define SPIN_US        200  /* how long to busy-wait before sleeping */
+#define BURST_GAP_US   900  /* max idle time between back-to-back calls */
 
 #if HAVE_PTHREADS || HAVE_W32THREADS || HAVE_OS2THREADS
+
+static void spin_wait(atomic_int *flag, int value, unsigned budget_us)
+{
+    int64_t deadline;
+
+    if (!budget_us)
+        return;
+    deadline = av_gettime_relative() + budget_us;
+    while (av_gettime_relative() < deadline) {
+        if (atomic_load_explicit(flag, memory_order_acquire) == value)
+            return;
+    }
+}
 
 typedef struct WorkerContext {
     AVSliceThread   *ctx;
     pthread_mutex_t mutex;
     pthread_cond_t  cond;
     pthread_t       thread;
-    int             done;
+    atomic_int      done;
 } WorkerContext;
 
 struct AVSliceThread {
@@ -46,7 +62,10 @@ struct AVSliceThread {
     atomic_uint     current_job;
     pthread_mutex_t done_mutex;
     pthread_cond_t  done_cond;
-    int             done;
+    atomic_int      done;
+    atomic_uint     spin_us;
+    int64_t         last_done_us;
+    int             burst_streak;
     int             finished;
     atomic_int      error;
 
@@ -93,7 +112,13 @@ static void *attribute_align_arg thread_worker(void *v)
     pthread_cond_signal(&w->cond);
 
     while (1) {
-        w->done = 1;
+        atomic_store_explicit(&w->done, 1, memory_order_relaxed);
+        unsigned spin_us = atomic_load_explicit(&ctx->spin_us, memory_order_relaxed);
+        if (spin_us) {
+            pthread_mutex_unlock(&w->mutex);
+            spin_wait(&w->done, 0, spin_us);
+            pthread_mutex_lock(&w->mutex);
+        }
         while (w->done)
             pthread_cond_wait(&w->cond, &w->mutex);
 
@@ -104,7 +129,7 @@ static void *attribute_align_arg thread_worker(void *v)
 
         if (run_jobs(ctx)) {
             pthread_mutex_lock(&ctx->done_mutex);
-            ctx->done = 1;
+            atomic_store_explicit(&ctx->done, 1, memory_order_relaxed);
             pthread_cond_signal(&ctx->done_cond);
             pthread_mutex_unlock(&ctx->done_mutex);
         }
@@ -153,6 +178,7 @@ int avpriv_slicethread_create2(AVSliceThread **pctx, void *priv,
 
     atomic_init(&ctx->first_job, 0);
     atomic_init(&ctx->current_job, 0);
+    atomic_init(&ctx->spin_us, 0);
     ret = pthread_mutex_init(&ctx->done_mutex, NULL);
     if (ret) {
         av_freep(&ctx->workers);
@@ -165,7 +191,7 @@ int avpriv_slicethread_create2(AVSliceThread **pctx, void *priv,
         avpriv_slicethread_free(pctx);
         return AVERROR(ret);
     }
-    ctx->done        = 0;
+    atomic_store_explicit(&ctx->done, 0, memory_order_relaxed);
 
     for (i = 0; i < nb_workers; i++) {
         WorkerContext *w = &ctx->workers[i];
@@ -184,7 +210,7 @@ int avpriv_slicethread_create2(AVSliceThread **pctx, void *priv,
             return AVERROR(ret);
         }
         pthread_mutex_lock(&w->mutex);
-        w->done = 0;
+        atomic_store_explicit(&w->done, 0, memory_order_relaxed);
 
         if (ret = pthread_create(&w->thread, NULL, thread_worker, w)) {
             ctx->nb_threads = main_func ? i : i + 1;
@@ -206,6 +232,7 @@ int avpriv_slicethread_create2(AVSliceThread **pctx, void *priv,
 int avpriv_slicethread_execute2(AVSliceThread *ctx, int nb_jobs, int execute_main)
 {
     int nb_workers, i, is_last = 0, ret = 0;
+    unsigned spin_us;
 
     av_assert0(nb_jobs > 0);
     ctx->nb_jobs           = nb_jobs;
@@ -217,10 +244,18 @@ int avpriv_slicethread_execute2(AVSliceThread *ctx, int nb_jobs, int execute_mai
     if (!ctx->main_func || !execute_main)
         nb_workers--;
 
+    if (nb_workers && ctx->last_done_us &&
+        av_gettime_relative() - ctx->last_done_us <= BURST_GAP_US)
+        ctx->burst_streak += ctx->burst_streak < 2;
+    else
+        ctx->burst_streak = 0;
+    spin_us = ctx->burst_streak >= 2 ? SPIN_US : 0;
+    atomic_store_explicit(&ctx->spin_us, spin_us, memory_order_relaxed);
+
     for (i = 0; i < nb_workers; i++) {
         WorkerContext *w = &ctx->workers[i];
         pthread_mutex_lock(&w->mutex);
-        w->done = 0;
+        atomic_store_explicit(&w->done, 0, memory_order_relaxed);
         pthread_cond_signal(&w->cond);
         pthread_mutex_unlock(&w->mutex);
     }
@@ -231,12 +266,15 @@ int avpriv_slicethread_execute2(AVSliceThread *ctx, int nb_jobs, int execute_mai
         is_last = run_jobs(ctx);
 
     if (!is_last) {
+        spin_wait(&ctx->done, 1, spin_us);
         pthread_mutex_lock(&ctx->done_mutex);
         while (!ctx->done)
             pthread_cond_wait(&ctx->done_cond, &ctx->done_mutex);
-        ctx->done = 0;
+        atomic_store_explicit(&ctx->done, 0, memory_order_relaxed);
         pthread_mutex_unlock(&ctx->done_mutex);
     }
+
+    ctx->last_done_us = av_gettime_relative();
 
     if (!ret)
         ret = atomic_load_explicit(&ctx->error, memory_order_relaxed);
@@ -260,7 +298,7 @@ av_cold void avpriv_slicethread_free(AVSliceThread **pctx)
     for (i = 0; i < nb_workers; i++) {
         WorkerContext *w = &ctx->workers[i];
         pthread_mutex_lock(&w->mutex);
-        w->done = 0;
+        atomic_store_explicit(&w->done, 0, memory_order_relaxed);
         pthread_cond_signal(&w->cond);
         pthread_mutex_unlock(&w->mutex);
     }
